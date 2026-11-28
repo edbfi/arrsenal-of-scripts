@@ -108,8 +108,10 @@ class BunGlobals(Task):
         """
         listing = await ctx.query("bun", "pm", "cache")
         cache = Path(listing.text.strip())
-        dirs = (cache, cache.resolve()) if listing.ok and cache.is_absolute() else ()
-        users = ctx.processes().matching(ProcMatcher(names=frozenset({"bun", "bunx"}), dirs=dirs))
+        if not listing.ok or not cache.is_absolute():  # cannot tell what runs from it
+            return
+        matcher = ProcMatcher(names=frozenset({"bun", "bunx"}), dirs=(cache, cache.resolve()))
+        users = ctx.processes().matching(matcher)
         if users:
             ctx.log(f"keeping the bun cache: in use by {describe(users)}")
             return

@@ -206,6 +206,7 @@ class T3AntigravityAcp(Task):
                 return None
             current = (root / ACP_CURRENT).resolve()
             procs = ctx.processes()
+            doomed: list[Path] = []  # what a dry run would have removed
             for release in sorted((root / "releases").glob("*/")):
                 if (
                     release.name.startswith(".")
@@ -218,14 +219,18 @@ class T3AntigravityAcp(Task):
                     continue
                 if ctx.dry_run:
                     ctx.log(f"[dry-run] would remove {release.name}")
+                    doomed.append(release.resolve())
                     continue
                 ctx.log(f"removing old release {release.name}")
                 shutil.rmtree(release)
                 removed.append(release.name)
             previous = root / ACP_PREVIOUS
-            if not ctx.dry_run and previous.is_symlink() and not previous.exists():
-                ctx.log(f"removing {ACP_PREVIOUS}: its release is gone")
-                previous.unlink()
+            if previous.is_symlink() and (not previous.exists() or previous.resolve() in doomed):
+                if ctx.dry_run:
+                    ctx.log(f"[dry-run] would remove {ACP_PREVIOUS}")
+                else:
+                    ctx.log(f"removing {ACP_PREVIOUS}: its release is gone")
+                    previous.unlink()
         return f"pruned {len(removed)} old release(s)" if removed else None
 
     @property

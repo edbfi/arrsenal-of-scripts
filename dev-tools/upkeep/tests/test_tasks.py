@@ -294,6 +294,9 @@ def test_acp_prune_keeps_a_previous_release_that_still_runs(host: Host) -> None:
     assert T3AntigravityAcp().prune(ctx) is None
     assert remaining(root) == [".staging-1.6.0-abc", "1.4.1-x", "1.5.0-x"]
     assert (root / "antigravity-acp-previous").resolve() == root / "releases" / "1.4.1-x"
+    dry = FakeContext(host, procs=ctx.table.procs, dry_run=True)
+    assert T3AntigravityAcp().prune(dry) is None
+    assert not any("antigravity-acp-previous" in line for line in dry.lines)
 
 
 def test_acp_prune_keeps_everything_without_an_active_release(host: Host) -> None:
@@ -322,6 +325,7 @@ def test_acp_prune_waits_for_a_running_updater(host: Host) -> None:
     assert T3AntigravityAcp().prune(ctx) is None
     assert any("would remove 1.4.0-x" in line for line in ctx.lines)
     assert any("would remove 1.4.1-x" in line for line in ctx.lines)
+    assert "[dry-run] would remove antigravity-acp-previous" in ctx.lines
     assert remaining(root) == [".staging-1.6.0-abc", "1.4.0-x", "1.4.1-x", "1.5.0-x"]
     assert (root / "antigravity-acp-previous").is_symlink()
 
@@ -444,13 +448,17 @@ def test_brew_keeps_downloads_while_another_brew_runs_and_in_a_dry_run(
 
 
 def test_bun_globals_clears_the_cache_after_updating(host: Host) -> None:
-    ctx = FakeContext(host)
+    cache = host.home / ".bun" / "install" / "cache"
+    ctx = FakeContext(host, replies={("bun", "pm", "cache"): str(cache)})
     _ = asyncio.run(BunGlobals().update(ctx))
     assert ctx.commands == [
         ("bun", "add", "-g", *DEFAULT_GLOBALS),
         ("bun", "update", "-g", "--latest"),
         ("bun", "pm", "cache", "rm"),
     ]
+    unknown = FakeContext(host)  # bun cannot say where the cache is, so nothing checks its users
+    _ = asyncio.run(BunGlobals().update(unknown))
+    assert ("bun", "pm", "cache", "rm") not in unknown.commands
     # `bunx skills` fills the same cache from inside this run, where no process check sees it.
     assert "skills" in BunGlobals().info.after
 
