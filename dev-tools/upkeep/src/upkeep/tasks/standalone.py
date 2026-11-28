@@ -10,7 +10,8 @@ Busy policies follow how each vendor replaces its files:
 * uv, ruff, prek (cargo-dist): the new binary is written beside the old one
   and ``mv``-ed over it. A running process keeps the old inode.
 * claude: versions live in ~/.local/share/claude/versions/<v>; the launcher
-  symlink is swapped.
+  symlink is swapped. ``claude update`` keeps the two newest superseded
+  versions, so the task removes them.
 * codex: releases live in ~/.codex/packages/*/releases/<v>; ``current`` is
   swapped with an atomic ``mv -T`` of a symlink.
 * agy: ``agy update`` renames the running binary to ``agy.<ts>.old``.
@@ -25,16 +26,16 @@ import fcntl
 import os
 import re
 import shutil
+from pathlib import Path
 from typing import TYPE_CHECKING, override
 
 from upkeep.config import BusyPolicy
 from upkeep.model import TaskInfo
 from upkeep.procs import ProcessTable, ProcMatcher, describe
-from upkeep.tasks.base import BinaryTask, TaskContext
+from upkeep.tasks.base import VERSION, BinaryTask, TaskContext
 
 if TYPE_CHECKING:
     from collections.abc import Generator
-    from pathlib import Path
 
     from upkeep.host import Host
 
@@ -65,7 +66,7 @@ class Uv(CargoDistTask):
             TaskInfo(
                 id="uv",
                 title="uv",
-                summary="uv self update",
+                summary="uv self update, then uv cache prune",
                 resources=CARGO_DIST,
                 when_busy=BusyPolicy.ALLOW,
                 busy_note=ATOMIC,
@@ -74,6 +75,30 @@ class Uv(CargoDistTask):
             install_url="https://astral.sh/uv/install.sh",
             native_dirs=CARGO_DIST_DIRS,
         )
+
+    @override
+    async def update(self, ctx: TaskContext) -> str | None:
+        message = await super().update(ctx)
+        await self.prune_cache(ctx)
+        return message
+
+    async def prune_cache(self, ctx: TaskContext) -> None:
+        """``uv cache prune``: drop cache entries nothing refers to any more.
+
+        uv waits for every other uv process before it prunes, and upkeep runs
+        under ``uv run``, so a plain prune would wait for upkeep itself. The
+        in-use check is made here instead and the prune is forced.
+        """
+        listing = await ctx.query("uv", "cache", "dir")
+        cache = Path(listing.text.strip())
+        if not listing.ok or not cache.is_absolute():
+            return
+        matcher = ProcMatcher(names=frozenset({"uv", "uvx"}), dirs=(cache, cache.resolve()))
+        users = ctx.processes().matching(matcher)
+        if users:
+            ctx.log(f"keeping the uv cache: in use by {describe(users)}")
+            return
+        _ = await ctx.run("uv", "cache", "prune", "--force", check=False)
 
 
 class Ruff(BinaryTask):
@@ -137,13 +162,17 @@ class Bun(BinaryTask):
         return None
 
 
+# <version>.lock, or <version>#<pid>.lock for each running session.
+CLAUDE_LOCK = re.compile(r"^(.+?)(?:#\d+)?\.lock$")
+
+
 class Claude(BinaryTask):
     def __init__(self) -> None:
         super().__init__(
             TaskInfo(
                 id="claude",
                 title="claude",
-                summary="claude update (native installer)",
+                summary="claude update, then prune superseded versions",
                 when_busy=BusyPolicy.ALLOW,
                 busy_note="versions are side by side; the launcher symlink is swapped",
             ),
@@ -158,13 +187,65 @@ class Claude(BinaryTask):
         # The exe is named after its version, so match on the versions dir too.
         return ProcMatcher(
             names=frozenset({"claude"}),
-            dirs=(host.home / ".local" / "share" / "claude" / "versions",),
+            dirs=(self.versions_dir(host),),
         )
 
     @override
     async def update(self, ctx: TaskContext) -> str | None:
         _ = await ctx.run("claude", "update")
-        return None
+        return self.prune(ctx)
+
+    @staticmethod
+    def versions_dir(host: Host) -> Path:
+        return host.home / ".local" / "share" / "claude" / "versions"
+
+    def prune(self, ctx: TaskContext) -> str | None:
+        """Delete versions the launcher no longer links to, unless still in use.
+
+        ``claude update`` keeps the two newest superseded versions (~400 MB
+        each). Like Claude's own cleanup, this keeps what a lock file names:
+        a session running that version, or an installer still activating it.
+        """
+        versions = self.versions_dir(ctx.host)
+        launcher = ctx.host.local_bin / self.binary
+        # In this order: a version installed meanwhile is locked until it is active.
+        found = sorted(p for p in _children(versions) if VERSION.fullmatch(p.name))
+        locks = _children(ctx.host.home / ".local" / "state" / "claude" / "locks")
+        locked = {m.group(1) for p in locks if (m := CLAUDE_LOCK.match(p.name))}
+        active = launcher.resolve()
+        if not (launcher.is_symlink() and active.is_file() and active.parent == versions.resolve()):
+            ctx.log(f"keeping old versions: {launcher} is not a link into {versions}")
+            return None
+        procs = ctx.processes()
+        unplaced = [p for p in procs.matching(self.busy_matcher(ctx.host)) if not p.paths()]
+        if unplaced:  # a claude we cannot tie to a version: it may run any of them
+            ctx.log(f"keeping old versions: cannot tell which version {describe(unplaced)} runs")
+            return None
+        removed: list[str] = []
+        for version in found:
+            if version.is_symlink() or not version.is_file() or version.resolve() == active:
+                continue
+            if version.name in locked:
+                ctx.log(f"keeping {version.name}: locked by a session or an installer")
+                continue
+            paths = {str(version), str(version.resolve())}
+            if any(not paths.isdisjoint(p.paths()) for p in procs.procs):
+                ctx.log(f"keeping {version.name}: still running")
+                continue
+            if ctx.dry_run:
+                ctx.log(f"[dry-run] would remove version {version.name}")
+                continue
+            ctx.log(f"removing old version {version.name}")
+            version.unlink(missing_ok=True)  # Claude's own cleanup may get there first
+            removed.append(version.name)
+        return f"pruned {len(removed)} old version(s)" if removed else None
+
+
+def _children(directory: Path) -> list[Path]:
+    try:
+        return list(directory.iterdir())
+    except OSError:
+        return []
 
 
 class Codex(BinaryTask):
