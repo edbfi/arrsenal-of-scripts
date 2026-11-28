@@ -162,6 +162,10 @@ class Bun(BinaryTask):
         return None
 
 
+# <version>.lock, or <version>#<pid>.lock for each running session.
+CLAUDE_LOCK = re.compile(r"^(.+?)(?:#\d+)?\.lock$")
+
+
 class Claude(BinaryTask):
     def __init__(self) -> None:
         super().__init__(
@@ -235,10 +239,6 @@ class Claude(BinaryTask):
             version.unlink(missing_ok=True)  # Claude's own cleanup may get there first
             removed.append(version.name)
         return f"pruned {len(removed)} old version(s)" if removed else None
-
-
-# <version>.lock, or <version>#<pid>.lock for each running session.
-CLAUDE_LOCK = re.compile(r"^(.+?)(?:#\d+)?\.lock$")
 
 
 def _children(directory: Path) -> list[Path]:
