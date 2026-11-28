@@ -6,17 +6,18 @@ Linux, without disturbing sessions that are using them. It replaces the
 
 | task | how it updates | while in use |
 | --- | --- | --- |
-| `brew` | `brew update`, then `brew upgrade` per package | packages in use are held back |
-| `uv`, `prek` | `uv self update`, `prek self update` | updated (atomic `mv`) |
+| `brew` | `brew update`, then `brew upgrade` per package; empties the download cache | packages in use are held back |
+| `uv` | `uv self update`, then `uv cache prune` | updated (atomic `mv`) |
+| `prek` | `prek self update` | updated (atomic `mv`) |
 | `ruff` | re-runs the standalone installer (ruff has no self-update) | updated (atomic `mv`) |
 | `bun` | `bun upgrade` | updated (rename) |
-| `claude` | `claude update` | updated (versioned dirs + symlink) |
+| `claude` | `claude update`, then deletes versions nothing runs | updated (versioned files + symlink) |
 | `codex` | `codex update`, then deletes releases nothing runs | updated (versioned dirs + symlink) |
 | `agy` | `agy update`, then deletes `agy.<ts>.old` leftovers | updated (old binary renamed aside) |
-| `bun-globals` | installs the ACP adapters if missing, `bun update -g --latest` | **skipped** |
+| `bun-globals` | installs the ACP adapters if missing, `bun update -g --latest`, then `bun pm cache rm` | **skipped** |
 | `skills` | `bunx skills update -g` | n/a |
-| `agent-browser` | `agent-browser install` (browser for the current CLI) | **skipped** |
-| `t3-antigravity-acp` | [`../t3-antigravity-acp`](../t3-antigravity-acp/README.md) `--yes`, then deletes releases nothing runs (keeps current and previous) | updated (versioned dirs + symlink) |
+| `agent-browser` | `agent-browser install` (browser for the current CLI), then deletes older browser builds nothing runs | **skipped** |
+| `t3-antigravity-acp` | [`../t3-antigravity-acp`](../t3-antigravity-acp/README.md) `--yes`, then deletes releases nothing runs | updated (versioned dirs + symlink) |
 | `t3-antigravity-acp-gateway` *(off by default)* | reinstalls the [gateway shim](../t3-antigravity-acp/README.md#gateway-shim-models-and-thinking-levels-from-cliproxyapi) when this checkout's copy changes | updated (atomic replace) |
 | `uv-tools` *(off by default)* | `uv tool upgrade`, per tool | each tool in use is skipped |
 
@@ -84,6 +85,17 @@ per tool with `when_busy = "skip" | "allow"`, or for one run with `--force`.
 Homebrew upgrades run with `HOMEBREW_NO_INSTALL_CLEANUP`, so a dependency
 upgraded along the way keeps its old keg for whoever has it open. Only the
 packages that were checked as idle are cleaned up.
+
+**One version on disk.** After updating, a task deletes what the update
+superseded, so each tool keeps only the version it now starts: Claude
+versions, Codex and Antigravity ACP releases (the ACP's `--rollback` copy
+included), agent-browser's Chrome builds and agy's renamed binaries. A version
+a process is still running stays until a later run, and so does one its
+installer has locked. The same tasks clear the caches their updates fill:
+Homebrew's downloads (old kegs of held-back packages stay), bun's install
+cache and uv's unused cache entries. A cache is left alone while another brew,
+bun or uv is running, or a tool `bunx` or `uvx` started from it. `--dry-run`
+lists what would go.
 
 **Races.** A run holds `~/.local/state/upkeep/upkeep.lock`, so a scheduled run
 and a manual one never overlap (the second exits 75). Inside a run, tasks run

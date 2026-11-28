@@ -5,10 +5,13 @@ and any whose files a running process is using are held back. Upgrades run
 with ``HOMEBREW_NO_INSTALL_CLEANUP`` so that dependencies upgraded along the
 way keep their old keg for whoever still has it open (a running Python
 lazily importing from its old Cellar path, say); only the packages that were
-explicitly checked as idle are cleaned up afterwards.
+explicitly checked as idle are cleaned up afterwards. The download cache is
+emptied by hand for the same reason: ``brew cleanup --prune=all`` would take
+those old kegs with it.
 """
 
 import json
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast, override
@@ -95,7 +98,7 @@ class Brew(Task):
             TaskInfo(
                 id="brew",
                 title="brew",
-                summary="brew update + upgrade, holding back packages in use",
+                summary="brew update + upgrade, holding back packages in use; clear downloads",
                 resources=frozenset({"brew"}),
                 timeout=3600.0,
                 busy_note="decided per package: running formulae/casks are held back",
@@ -125,6 +128,48 @@ class Brew(Task):
 
     @override
     async def update(self, ctx: TaskContext) -> str | None:
+        summary = await self.upgrade(ctx)
+        await self.clear_downloads(ctx)
+        return summary
+
+    async def clear_downloads(self, ctx: TaskContext) -> None:
+        """Delete the bottles and casks Homebrew downloaded, and their links.
+
+        ``brew cleanup <package>`` keeps the newest download of each package.
+        Skipped while another brew runs: it may be writing one.
+        """
+        listing = await ctx.query("brew", "--cache")
+        cache = Path(listing.text.strip())
+        downloads = cache / "downloads"
+        prefix = ctx.host.brew_prefix
+        if not listing.ok or not cache.is_absolute() or not downloads.is_dir() or prefix is None:
+            return
+        # Linux and Intel macOS keep brew's own code under Homebrew/.
+        brew = ProcMatcher(dirs=(prefix / "Homebrew", prefix / "Library" / "Homebrew"))
+        users = ctx.processes().matching(brew)
+        if users:
+            ctx.log(f"keeping the download cache: brew is running ({describe(users)})")
+            return
+        files = sorted(downloads.iterdir())
+        if not files:
+            return
+        size = sum(p.lstat().st_size for p in files) / 2**20
+        found = f"{len(files)} cached download(s), {size:.0f} MiB, from {downloads}"
+        if ctx.dry_run:
+            ctx.log(f"[dry-run] would remove {found}")
+            return
+        for path in files:
+            if path.is_dir() and not path.is_symlink():
+                shutil.rmtree(path)
+            else:
+                path.unlink(missing_ok=True)
+        for holder in (cache, cache / "Cask"):
+            for link in holder.iterdir() if holder.is_dir() else ():
+                if link.is_symlink() and not link.exists():  # pointed at a download
+                    link.unlink(missing_ok=True)
+        ctx.log(f"removed {found}")
+
+    async def upgrade(self, ctx: TaskContext) -> str | None:
         _ = await ctx.run("brew", "update")
         listing = await ctx.query("brew", "outdated", "--json=v2")
         if not listing.ok:

@@ -30,6 +30,16 @@ GATEWAY_NAME = "antigravity-acp-gateway"  # what antigravity_acp_gateway.py --in
 PYTHON_CANDIDATES = ("python3", "python3.14", "python3.13", "python3.12", "python3.11")
 # A virtualenv interpreter could vanish with its venv (upkeep's own included).
 USABLE_PYTHON = "import sys; print(sys.version_info >= (3, 11) and sys.prefix == sys.base_prefix)"
+# Where agent-browser looks for the browser inside a build directory.
+_MAC_CHROME = "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
+CHROME_BINARIES = (
+    "chrome",
+    "chrome-linux64/chrome",
+    "chrome-linux-arm64/chrome",
+    _MAC_CHROME,
+    f"chrome-mac-arm64/{_MAC_CHROME}",
+    f"chrome-mac-x64/{_MAC_CHROME}",
+)
 
 
 class AgentBrowser(Task):
@@ -37,7 +47,8 @@ class AgentBrowser(Task):
 
     The CLI itself is updated by brew (or bun globals); this runs after them.
     Installing replaces files a running browser may still load, so it waits
-    until no agent-browser daemon or browser is running.
+    until no agent-browser daemon or browser is running. After installing,
+    every build but the newest is pruned unless running.
     """
 
     def __init__(self) -> None:
@@ -45,7 +56,7 @@ class AgentBrowser(Task):
             TaskInfo(
                 id="agent-browser",
                 title="agent-browser",
-                summary="agent-browser install (browser for the current CLI)",
+                summary="agent-browser install, then prune superseded browser builds",
                 after=("brew", "bun-globals"),
                 busy_note="a running browser loads files from the install dir",
             )
@@ -75,7 +86,46 @@ class AgentBrowser(Task):
     @override
     async def update(self, ctx: TaskContext) -> str | None:
         _ = await ctx.run("agent-browser", "install")
-        return None
+        return self.prune(ctx)
+
+    def prune(self, ctx: TaskContext) -> str | None:
+        """Delete every build but the newest, unless still running.
+
+        ``install`` never removes a build (~430 MB each). The CLI launches the
+        highest-named one that holds a browser, which is not always the
+        newest (``.88`` sorts above ``.136``); with one build left it is.
+        """
+        root = self.browsers_dir(ctx.host)
+        builds = sorted(
+            (key, path)
+            for path in (root.glob("chrome-*") if root.is_dir() else ())
+            if path.is_dir() and not path.is_symlink() and (key := _build_number(path.name))
+        )
+        if len(builds) < 2:
+            return None
+        newest = builds[-1][1]
+        if not any((newest / binary).exists() for binary in CHROME_BINARIES):
+            ctx.log(f"keeping old builds: {newest.name} holds no browser")
+            return None
+        procs = ctx.processes()
+        removed: list[str] = []
+        for _, build in builds[:-1]:
+            if procs.matching(ProcMatcher(dirs=(build, build.resolve()))):
+                ctx.log(f"keeping {build.name}: still running")
+                continue
+            if ctx.dry_run:
+                ctx.log(f"[dry-run] would remove {build.name}")
+                continue
+            ctx.log(f"removing old build {build.name}")
+            shutil.rmtree(build)
+            removed.append(build.name)
+        return f"pruned {len(removed)} old build(s)" if removed else None
+
+
+def _build_number(name: str) -> tuple[int, ...]:
+    """``chrome-158.0.8127.88`` → (158, 0, 8127, 88); empty for any other name."""
+    parts = name.removeprefix("chrome-").split(".")
+    return tuple(int(p) for p in parts) if all(p.isdecimal() for p in parts) else ()
 
 
 class T3AntigravityAcp(Task):
@@ -83,7 +133,7 @@ class T3AntigravityAcp(Task):
 
     Releases are installed side by side and activated by swapping a symlink;
     nothing in use is ever deleted, so running sessions are unaffected. After
-    updating, releases other than current and previous are pruned unless running.
+    updating, every release but the current one is pruned unless running.
     """
 
     def __init__(self) -> None:
@@ -138,9 +188,11 @@ class T3AntigravityAcp(Task):
         return self.prune(ctx)
 
     def prune(self, ctx: TaskContext) -> str | None:
-        """Delete releases other than current and previous, unless still running.
+        """Delete every release but the current one, unless still running.
 
         The updater never prunes on its own, so every ACP version would stay.
+        It records the release it replaced for ``--rollback``; that link goes
+        with its release, so it never points at a missing directory.
         """
         root = self.install_root(ctx.host)
         removed: list[str] = []
@@ -152,13 +204,13 @@ class T3AntigravityAcp(Task):
             if not (root / ACP_CURRENT).is_dir():
                 ctx.log("keeping old releases: no active release")
                 return None
-            keep = {(root / link).resolve() for link in (ACP_CURRENT, ACP_PREVIOUS)}
+            current = (root / ACP_CURRENT).resolve()
             procs = ctx.processes()
             for release in sorted((root / "releases").glob("*/")):
                 if (
                     release.name.startswith(".")
                     or release.is_symlink()
-                    or release.resolve() in keep
+                    or release.resolve() == current
                 ):
                     continue
                 if procs.matching(ProcMatcher(dirs=(release, release.resolve()))):
@@ -170,6 +222,10 @@ class T3AntigravityAcp(Task):
                 ctx.log(f"removing old release {release.name}")
                 shutil.rmtree(release)
                 removed.append(release.name)
+            previous = root / ACP_PREVIOUS
+            if not ctx.dry_run and previous.is_symlink() and not previous.exists():
+                ctx.log(f"removing {ACP_PREVIOUS}: its release is gone")
+                previous.unlink()
         return f"pruned {len(removed)} old release(s)" if removed else None
 
     @property

@@ -66,9 +66,12 @@ install root exits with status 75 while the first holds the lock. Pruning only
 considers `releases/` and always keeps the current and previous releases.
 
 Scheduled updates come from upkeep (`upkeep schedule install`); the updater
-itself never schedules anything. After each update, upkeep also deletes
-releases other than the current and previous ones that no process is running
-(about 300 MB each).
+itself never schedules anything. After each update, upkeep also deletes every
+release but the current one that no process is running (several hundred MB each),
+and `antigravity-acp-previous` with it. On a host with upkeep, `--rollback`
+therefore reports that no previous release is recorded; to go back, reinstall
+the older version from a registry snapshot that lists it (`--registry
+./agent.json --yes`).
 
 ## Gateway shim: models and thinking levels from CLIProxyAPI
 

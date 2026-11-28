@@ -1,15 +1,14 @@
 """Bun global packages (the ACP adapters live here) and agent skills."""
 
 import json
+from pathlib import Path
 from typing import TYPE_CHECKING, cast, override
 
 from upkeep.model import Probe, TaskInfo
-from upkeep.procs import ProcMatcher
+from upkeep.procs import ProcMatcher, describe
 from upkeep.tasks.base import Task, TaskContext
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from upkeep.host import Host
 
 DEFAULT_GLOBALS = (
@@ -50,7 +49,8 @@ class BunGlobals(Task):
 
     Every global shares one hoisted node_modules, rewritten in place, so a
     running ACP can lose a lazily-required file mid-session. This task therefore
-    skips entirely while any global package is running.
+    skips entirely while any global package is running. After updating, the
+    install cache is cleared unless a bun process is running.
     """
 
     def __init__(self) -> None:
@@ -58,8 +58,9 @@ class BunGlobals(Task):
             TaskInfo(
                 id="bun-globals",
                 title="bun globals",
-                summary="install the ACP adapters, then bun update -g --latest",
-                after=("bun",),
+                summary="install the ACP adapters, bun update -g --latest, clear the cache",
+                # skills: its bunx fills the cache this task clears, so it goes first.
+                after=("bun", "skills"),
                 resources=frozenset({"bun-global"}),
                 busy_note="node_modules is rewritten in place under running ACPs",
                 options=frozenset({"ensure"}),
@@ -84,6 +85,7 @@ class BunGlobals(Task):
             _ = await ctx.run("bun", "add", "-g", *missing)
         _ = await ctx.run("bun", "update", "-g", "--latest")
         after = installed_globals(ctx.host)
+        await self.clear_cache(ctx)
         changed = [
             f"{name.rsplit('/', 1)[-1]} {before[name]} → {version}"
             for name, version in sorted(after.items())
@@ -96,6 +98,22 @@ class BunGlobals(Task):
         if changed:
             parts.append(", ".join(changed))
         return "; ".join(parts) or "all globals up to date"
+
+    async def clear_cache(self, ctx: TaskContext) -> None:
+        """``bun pm cache rm``: the install cache and the packages ``bunx`` fetched.
+
+        Installed packages are linked or copied out of the cache, so they do
+        not need it. A running bun may: an install in flight, or a ``bunx``
+        tool, which runs from inside the cache.
+        """
+        listing = await ctx.query("bun", "pm", "cache")
+        cache = Path(listing.text.strip())
+        dirs = (cache, cache.resolve()) if listing.ok and cache.is_absolute() else ()
+        users = ctx.processes().matching(ProcMatcher(names=frozenset({"bun", "bunx"}), dirs=dirs))
+        if users:
+            ctx.log(f"keeping the bun cache: in use by {describe(users)}")
+            return
+        _ = await ctx.run("bun", "pm", "cache", "rm", check=False)
 
 
 class Skills(Task):
