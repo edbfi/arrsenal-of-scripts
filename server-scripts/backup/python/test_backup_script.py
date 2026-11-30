@@ -10,6 +10,7 @@ tools (age, GNU tar) skip themselves when the tool is unavailable.
 """
 
 import importlib.util
+import json
 import logging
 import os
 import shutil
@@ -158,24 +159,20 @@ class TestDockerQueryFailure(ScriptTestCase):
 
 
 class TestContainerFinalization(ScriptTestCase):
-    def test_retries_priority_stack_after_other_services_start(self):
+    def test_starts_all_services_through_ordered_recovery(self):
         plex_compose = self.tmp / "plex.yaml"
         other_compose = self.tmp / "caddy.yaml"
         calls: list[tuple[list[Path], str]] = []
-        dependencies_started = False
 
         def manage(compose_files: list[Path], action: str) -> bool:
-            nonlocal dependencies_started
             calls.append((compose_files, action))
-            if compose_files == [other_compose]:
-                dependencies_started = True
-                return True
-            return dependencies_started
+            return True
 
         replacements = {
             "get_docker_compose_files": lambda: ([plex_compose], [other_compose]),
             "manage_docker_services": manage,
             "get_running_container_ids": lambda: ["container-id"],
+            "get_running_container_names": lambda: [],
             "send_final_status_notification": lambda *_args: None,
         }
         originals = {name: getattr(mod, name) for name in replacements}
@@ -188,16 +185,112 @@ class TestContainerFinalization(ScriptTestCase):
 
         mod._finalize_run(True, None)
 
-        self.assertEqual(
-            calls,
-            [
-                ([plex_compose], "start"),
-                ([other_compose], "start"),
-                ([plex_compose], "start"),
-            ],
-        )
+        self.assertEqual(calls, [([plex_compose, other_compose], "start")])
         self.assertTrue(mod.backup_state.plex_started)
         self.assertTrue(mod.backup_state.other_services_started)
+
+    def test_failed_recovery_is_reported_as_failure(self):
+        notifications: list[bool] = []
+        replacements = {
+            "get_docker_compose_files": lambda: ([self.tmp / "plex.yaml"], []),
+            "manage_docker_services": lambda *_args: False,
+            "get_running_container_ids": lambda: ["container-id"],
+            "get_running_container_names": lambda: [],
+            "send_final_status_notification": lambda success, _log: notifications.append(success),
+        }
+        originals = {name: getattr(mod, name) for name in replacements}
+        for name, replacement in replacements.items():
+            setattr(mod, name, replacement)
+            self.addCleanup(setattr, mod, name, originals[name])
+        original_sleep = mod.time.sleep
+        mod.time.sleep = lambda _seconds: None
+        self.addCleanup(setattr, mod.time, "sleep", original_sleep)
+
+        self.assertFalse(mod._finalize_run(True, None))
+        self.assertEqual(notifications, [False])
+
+
+class TestComposeDependencyOrdering(ScriptTestCase):
+    def test_parses_container_names_and_real_network_names(self):
+        compose = self.tmp / "compose.yaml"
+        compose.touch()
+        payload = {
+            "services": {
+                "vpn": {"container_name": "gluetun", "networks": {"proxy": {}}},
+                "app": {"network_mode": "container:gluetun"},
+            },
+            "networks": {
+                "proxy": {"name": "shared_proxy", "external": True},
+            },
+        }
+        original = mod.run_command
+        mod.run_command = lambda *_args, **_kwargs: subprocess.CompletedProcess(
+            [], 0, json.dumps(payload), ""
+        )
+        self.addCleanup(setattr, mod, "run_command", original)
+
+        info = mod._compose_info(compose)
+
+        self.assertIsNotNone(info)
+        assert info is not None
+        self.assertIn("gluetun", info.container_names)
+        self.assertIn("shared_proxy", info.networks)
+        self.assertIn("shared_proxy", info.external_networks)
+        self.assertIn("gluetun", info.container_peers)
+
+    def test_namespace_peer_and_static_network_owner_start_first(self):
+        caddy = self.tmp / "000-caddy.yaml"
+        plex = self.tmp / "006-plex.yaml"
+        sab = self.tmp / "002-download.yaml"
+        arr = self.tmp / "003-prowlarr.yaml"
+        infos = {
+            caddy: mod.ComposeInfo(caddy, services={"caddy"}, networks={"caddy_backbone", "download_network"}),
+            plex: mod.ComposeInfo(plex, services={"plex"}, container_peers={"caddy"}, networks={"caddy_backbone"}),
+            sab: mod.ComposeInfo(sab, services={"sabnzbd"}, networks={"download_network"}, static_networks={"download_network"}),
+            arr: mod.ComposeInfo(arr, services={"prowlarr"}, networks={"arr_network"}),
+        }
+        original = mod._compose_info
+        mod._compose_info = lambda file: infos[file]
+        self.addCleanup(setattr, mod, "_compose_info", original)
+
+        waves = mod._compose_start_waves([plex, caddy, sab, arr])
+
+        caddy_wave = next(i for i, wave in enumerate(waves) if caddy in wave)
+        sab_wave = next(i for i, wave in enumerate(waves) if sab in wave)
+        plex_wave = next(i for i, wave in enumerate(waves) if plex in wave)
+        self.assertLess(caddy_wave, plex_wave)
+        self.assertLess(sab_wave, plex_wave)
+
+    def test_failed_wave_blocks_dependents(self):
+        first = self.tmp / "first.yaml"
+        dependent = self.tmp / "dependent.yaml"
+        independent = self.tmp / "independent.yaml"
+        first.touch()
+        dependent.touch()
+        independent.touch()
+        original_waves = mod._compose_start_waves
+        original_dependencies = mod._compose_dependencies
+        original_action = mod._compose_action
+        mod._compose_start_waves = lambda *_args: [[first], [dependent, independent]]
+        mod._compose_dependencies = lambda _files: {
+            first: set(), dependent: {first}, independent: set()
+        }
+        calls: list[Path] = []
+
+        def fail_first(file: Path, _action: str, *, wait: bool = False) -> bool:
+            calls.append(file)
+            return False
+
+        mod._compose_action = fail_first
+        self.addCleanup(setattr, mod, "_compose_start_waves", original_waves)
+        self.addCleanup(setattr, mod, "_compose_dependencies", original_dependencies)
+        self.addCleanup(setattr, mod, "_compose_action", original_action)
+        original_sleep = mod.time.sleep
+        mod.time.sleep = lambda _seconds: None
+        self.addCleanup(setattr, mod.time, "sleep", original_sleep)
+
+        self.assertFalse(mod.manage_docker_services([first, dependent, independent], "start"))
+        self.assertEqual(calls, [first, independent])
 
 
 class TestPreFlightDryRun(ScriptTestCase):

@@ -621,6 +621,7 @@ class BackupState:
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     start_time: float = field(default_factory=time.monotonic)
+    expected_container_names: set[str] = field(default_factory=set)
 
     def add_error(self, error: str) -> None:
         if self.failed_stage is None:
@@ -2044,11 +2045,25 @@ def get_running_container_ids() -> list[str] | None:
     return [cid.strip() for cid in result.stdout.strip().split("\n") if cid.strip()]
 
 
+def get_running_container_names() -> list[str] | None:
+    """Get running container names, preserving Docker query failures."""
+    try:
+        result = run_command(
+            [resolve_command("docker"), "ps", "--format", "{{.Names}}"], timeout=30
+        )
+    except (subprocess.TimeoutExpired, OSError) as e:
+        log.error(f"Failed to get running container names: {e}")
+        return None
+    if result.returncode != 0:
+        log.error(f"Failed to get running container names: {result.stderr}")
+        return None
+    return [name.strip() for name in result.stdout.splitlines() if name.strip()]
+
+
 def get_container_names(container_ids: list[str]) -> dict[str, str]:
     """Get container names for given IDs for better logging."""
     if not container_ids:
         return {}
-
     try:
         result = run_command(
             [
@@ -2062,7 +2077,6 @@ def get_container_names(container_ids: list[str]) -> dict[str, str]:
         )
         if result.returncode != 0:
             return {}
-
         names: dict[str, str] = {}
         for line in result.stdout.strip().split("\n"):
             if ": " in line:
@@ -2073,21 +2087,154 @@ def get_container_names(container_ids: list[str]) -> dict[str, str]:
         return {}
 
 
+@dataclass(slots=True)
+class ComposeInfo:
+    file: Path
+    services: set[str] = field(default_factory=set)
+    container_names: set[str] = field(default_factory=set)
+    container_peers: set[str] = field(default_factory=set)
+    networks: set[str] = field(default_factory=set)
+    static_networks: set[str] = field(default_factory=set)
+    external_networks: set[str] = field(default_factory=set)
+
+
+def _compose_info(file: Path) -> ComposeInfo | None:
+    """Read normalized Compose metadata without mutating the project."""
+    try:
+        result = run_command(
+            [resolve_command("docker"), "compose", "-f", str(file), "config", "--format", "json"],
+            timeout=config.docker_compose_timeout,
+        )
+    except (OSError, subprocess.TimeoutExpired) as e:
+        log.warning(f"Could not inspect Compose metadata for {file}: {e}")
+        return None
+    if result.returncode != 0:
+        log.warning(f"Could not inspect Compose metadata for {file}: {result.stderr}")
+        return None
+    try:
+        document = cast(object, json.loads(result.stdout))
+    except json.JSONDecodeError as e:
+        log.warning(f"Could not parse Compose metadata for {file}: {e}")
+        return None
+    if not isinstance(document, dict):
+        return None
+    document_data = cast(dict[str, object], document)
+    raw_services = document_data.get("services")
+    raw_networks = document_data.get("networks")
+    if not isinstance(raw_services, dict):
+        return None
+    info = ComposeInfo(file)
+    networks = (
+        cast(dict[str, object], raw_networks)
+        if isinstance(raw_networks, dict)
+        else {}
+    )
+    network_names: dict[str, str] = {}
+    for key, value in networks.items():
+        if isinstance(value, dict):
+            name = cast(dict[str, object], value).get("name", key)
+            network_names[key] = name if isinstance(name, str) else key
+    services = cast(dict[str, object], raw_services)
+    for service_name, raw_service in services.items():
+        if not isinstance(raw_service, dict):
+            continue
+        info.services.add(service_name)
+        service_data = cast(dict[str, object], raw_service)
+        container_name = service_data.get("container_name")
+        if isinstance(container_name, str):
+            info.container_names.add(container_name)
+        network_mode = service_data.get("network_mode")
+        if isinstance(network_mode, str):
+            if network_mode.startswith("container:"):
+                info.container_peers.add(network_mode.split(":", 1)[1])
+        raw_service_networks = service_data.get("networks")
+        if isinstance(raw_service_networks, dict):
+            for network_name, attachment in cast(dict[str, object], raw_service_networks).items():
+                resolved_network = network_names.get(network_name, network_name)
+                info.networks.add(resolved_network)
+                if isinstance(attachment, dict) and (
+                    "ipv4_address" in attachment or "ipv6_address" in attachment
+                ):
+                    info.static_networks.add(resolved_network)
+    if isinstance(raw_networks, dict):
+        for network_name, network in networks.items():
+            if not isinstance(network, dict):
+                continue
+            if cast(dict[str, object], network).get("external") is True:
+                info.external_networks.add(network_names.get(network_name, network_name))
+    return info
+
+
+def _compose_dependencies(files: list[Path]) -> dict[Path, set[Path]] | None:
+    infos = [info for file in sorted(files) if (info := _compose_info(file)) is not None]
+    if len(infos) != len(files):
+        return None
+    by_service = {identifier: info.file for info in infos for identifier in info.services}
+    by_service.update(
+        {identifier: info.file for info in infos for identifier in info.container_names}
+    )
+    owners: dict[str, Path] = {}
+    for info in infos:
+        for network in info.networks - info.external_networks:
+            _ = owners.setdefault(network, info.file)
+    dependencies = {info.file: set[Path]() for info in infos}
+    for info in infos:
+        for peer in info.container_peers:
+            if (peer_file := by_service.get(peer)) is not None and peer_file != info.file:
+                dependencies[info.file].add(peer_file)
+        for network in info.external_networks:
+            if (owner := owners.get(network)) is not None and owner != info.file:
+                dependencies[info.file].add(owner)
+        for network in info.networks:
+            if network in info.static_networks:
+                continue
+            for other in infos:
+                if (
+                    other.file != info.file
+                    and network in other.static_networks
+                    and not (network in info.networks - info.external_networks and network in other.external_networks)
+                ):
+                    dependencies[info.file].add(other.file)
+    return dependencies
+
+
+def _compose_start_waves(
+    files: list[Path], dependencies: dict[Path, set[Path]] | None = None
+) -> list[list[Path]]:
+    """Return dependency-safe startup waves, with deterministic fallback."""
+    dependencies = dependencies if dependencies is not None else _compose_dependencies(files)
+    if dependencies is None:
+        return [[file] for file in sorted(files)]
+    waves: list[list[Path]] = []
+    remaining = set(dependencies)
+    while remaining:
+        ready = sorted(file for file in remaining if not (dependencies[file] & remaining))
+        if not ready:
+            log.warning("Compose dependency cycle detected; using sorted startup order")
+            dependencies.clear()
+            return [[file] for file in sorted(files)]
+        waves.append(ready)
+        remaining.difference_update(ready)
+    return waves
+
 def _describe_containers(container_ids: list[str]) -> str:
     names = get_container_names(container_ids)
     return ", ".join(names.get(cid[:12], cid[:12]) for cid in container_ids)
 
 
-def _compose_action(file: Path, action: str) -> bool:
+def _compose_action(file: Path, action: str, *, wait: bool = False) -> bool:
     """Run a single `docker compose` stop/start for one compose file."""
     command = [resolve_command("docker"), "compose", "-f", str(file)]
     if action == "stop":
         command.append(config.docker_shutdown_method)
     else:
         command.extend(["up", "-d"])
+        if wait:
+            command.extend(["--wait", "--wait-timeout", str(config.docker_compose_timeout)])
 
     try:
-        result = run_command(command, timeout=config.docker_compose_timeout)
+        command_timeout = config.docker_compose_timeout + (30 if wait else 0)
+        result = run_command(command, timeout=command_timeout)
     except subprocess.TimeoutExpired:
         log.error(f"Timeout while trying to {action} services for {file}")
         return False
@@ -2118,19 +2265,44 @@ def manage_docker_services(compose_files: list[Path], action: str) -> bool:
 
     log.info(f"Performing '{action}' on {len(existing)} Docker compose file(s)...")
 
+    dependencies = _compose_dependencies(existing)
     if action == "stop":
-        results = [_compose_action(f, action) for f in existing]
+        results = [
+            _compose_action(f, action)
+            for wave in reversed(_compose_start_waves(existing, dependencies))
+            for f in wave
+        ]
     else:
+        results: list[bool] = []
+        dependency_map = dependencies or {file: set() for file in existing}
+        waves = _compose_start_waves(existing, dependency_map)
+        depended_on = {dependency for deps in dependency_map.values() for dependency in deps}
+        failed_files: set[Path] = set()
+        for wave_index, wave in enumerate(waves):
+            gated = wave_index < len(waves) - 1
 
-        def start_stack(file: Path) -> bool:
-            return _compose_action(file, action)
+            runnable = [
+                file for file in wave if not (dependency_map[file] & failed_files)
+            ]
+            for file in wave:
+                if file not in runnable:
+                    failed_files.add(file)
+                    log.error(f"Skipping {file} because a dependency failed")
+            results.extend(False for file in wave if file not in runnable)
+            if not runnable:
+                continue
 
-        with ThreadPoolExecutor(max_workers=4) as executor:
-            results = list(executor.map(start_stack, existing))
-        log.info(
-            f"Waiting {config.docker_start_settle_delay}s for services to settle..."
-        )
-        time.sleep(config.docker_start_settle_delay)
+            def start_file(file: Path) -> bool:
+                return _compose_action(file, action, wait=gated and file in depended_on)
+
+            with ThreadPoolExecutor(max_workers=4) as executor:
+                wave_results = list(executor.map(start_file, runnable))
+            results.extend(wave_results)
+            failed_files.update(
+                file for file, started in zip(runnable, wave_results) if not started
+            )
+            if any(wave_results):
+                time.sleep(config.docker_start_settle_delay)
 
     return all(results)
 
@@ -2676,15 +2848,7 @@ def emergency_container_restart() -> None:
     try:
         plex_compose, other_compose = get_docker_compose_files()
 
-        # Start Plex first
-        if plex_compose:
-            log.info("Starting Plex services...")
-            _ = manage_docker_services(plex_compose, "start")
-
-        # Then other services
-        if other_compose:
-            log.info("Starting other services...")
-            _ = manage_docker_services(other_compose, "start")
+        _ = manage_docker_services(plex_compose + other_compose, "start")
 
         # Verify some containers are running
         time.sleep(10)
@@ -2854,7 +3018,7 @@ def run_restore(
 # -----------------------------------------------------------------------------
 
 
-def _finalize_run(success: bool, log_file: Path | None) -> None:
+def _finalize_run(success: bool, log_file: Path | None) -> bool:
     """Restore services, remove the maintenance window, and send the final
     notification. Only called when the run actually got past pre-flight."""
     log.info("=" * 60)
@@ -2867,25 +3031,22 @@ def _finalize_run(success: bool, log_file: Path | None) -> None:
         try:
             plex_compose, other_compose = get_docker_compose_files()
 
-            if not backup_state.plex_started and plex_compose:
-                log.warning("Plex was not started. Starting now...")
-                if manage_docker_services(plex_compose, "start"):
-                    backup_state.plex_started = True
-
-            if other_compose:
-                log.info("Starting all other services...")
-                if manage_docker_services(other_compose, "start"):
-                    backup_state.other_services_started = True
-
-            if not backup_state.plex_started and plex_compose:
-                log.warning("Plex still not started. Retrying after other services...")
-                if manage_docker_services(plex_compose, "start"):
-                    backup_state.plex_started = True
+            needs_restart = (
+                (bool(plex_compose) and not backup_state.plex_started)
+                or (bool(other_compose) and not backup_state.other_services_started)
+            )
+            if needs_restart:
+                restarted = manage_docker_services(plex_compose + other_compose, "start")
+                backup_state.plex_started = bool(plex_compose) and restarted
+                backup_state.other_services_started = bool(other_compose) and restarted
+                if not restarted:
+                    backup_state.add_error("One or more Compose stacks failed to restart")
 
             # Verify services are running
             time.sleep(5)
             running = get_running_container_ids()
             if running is None:
+                backup_state.add_error("Could not verify running containers after restart")
                 log.warning(
                     "Could not verify running containers after restart (Docker query failed)."
                 )
@@ -2893,6 +3054,24 @@ def _finalize_run(success: bool, log_file: Path | None) -> None:
                 log.info(
                     f"Service restart complete. {len(running)} container(s) running."
                 )
+                names = get_running_container_names()
+                if names is None:
+                    backup_state.add_error("Could not verify running container names")
+                else:
+                    missing = backup_state.expected_container_names - set(names)
+                    if missing:
+                        log.warning("Retrying startup after missing services")
+                        _ = manage_docker_services(plex_compose + other_compose, "start")
+                        retry_names = get_running_container_names()
+                        if retry_names is not None:
+                            missing = backup_state.expected_container_names - set(retry_names)
+                            running = ["recovered"] if not missing else running
+                        else:
+                            backup_state.add_error("Could not verify running container names after retry")
+                        if missing:
+                            backup_state.add_error(
+                                "Services not restored: " + ", ".join(sorted(missing))
+                            )
                 if not running:
                     log.critical(
                         "No containers running after restart! Attempting emergency recovery..."
@@ -2901,6 +3080,7 @@ def _finalize_run(success: bool, log_file: Path | None) -> None:
 
         except Exception as e:
             log.critical(f"Failed to restart services: {e}")
+            backup_state.add_error(f"Service restart failed: {e}")
             emergency_container_restart()
 
     # Remove maintenance window
@@ -2910,9 +3090,11 @@ def _finalize_run(success: bool, log_file: Path | None) -> None:
         remove_backup_maintenance_window(backup_state.maintenance_window_id)
 
     # Send final status notification (single PrivateBin upload happens here)
-    send_final_status_notification(success, log_file)
+    effective_success = success and not backup_state.has_critical_errors
+    send_final_status_notification(effective_success, log_file)
 
     backup_state.stage = BackupStage.COMPLETE
+    return effective_success
 
 
 def _run_backup(timestamp: str, log_file: Path | None) -> int:
@@ -2932,17 +3114,22 @@ def _run_backup(timestamp: str, log_file: Path | None) -> int:
         backup_state.maintenance_window_id = create_backup_maintenance_window()
 
         # Get compose files
-        if config.docker_enabled:
+        if config.docker_enabled and not dry_run_mode:
             plex_compose, other_compose = get_docker_compose_files()
         else:
             plex_compose, other_compose = [], []
         all_compose_files = plex_compose + other_compose
+        backup_state.stage = BackupStage.CONTAINER_SHUTDOWN
+        if config.docker_enabled and not dry_run_mode:
+            if (running_names := get_running_container_names()) is not None:
+                backup_state.expected_container_names = set(running_names)
+            else:
+                backup_state.add_error("Could not capture running containers before shutdown")
 
         # Log rotation (backup rotation happens after verification)
         _ = rotate_items(config.log_root_dir, "*-backupScript.log", config.retention_logs)
 
         # Stage: Container shutdown
-        backup_state.stage = BackupStage.CONTAINER_SHUTDOWN
         if config.docker_enabled:
             backup_state.containers_stopped = ensure_all_containers_stopped(
                 all_compose_files
@@ -2973,10 +3160,13 @@ def _run_backup(timestamp: str, log_file: Path | None) -> int:
 
         # Stage: Start Plex first (priority service)
         backup_state.stage = BackupStage.CONTAINER_RESTART_PLEX
-        if config.docker_enabled and plex_compose:
-            log.info("Restarting Plex (priority service)...")
-            if manage_docker_services(plex_compose, "start"):
-                backup_state.plex_started = True
+        if config.docker_enabled and all_compose_files:
+            log.info("Restarting Docker services in dependency order...")
+            restarted = manage_docker_services(all_compose_files, "start")
+            backup_state.plex_started = bool(plex_compose) and restarted
+            backup_state.other_services_started = bool(other_compose) and restarted
+            if not restarted:
+                backup_state.add_warning("One or more Compose stacks failed on the first restart attempt")
 
         check_shutdown_requested()
 
@@ -3010,7 +3200,7 @@ def _run_backup(timestamp: str, log_file: Path | None) -> int:
 
         # Stage: Rclone sync
         backup_state.stage = BackupStage.RCLONE_SYNC
-        if config.rclone_enabled and backup_state.backup_created:
+        if config.rclone_enabled and backup_state.backup_verified:
             rclone_summary = run_rclone_sync_with_retry(log_file)
 
             if rclone_summary["status"] == "success":
@@ -3079,7 +3269,7 @@ def _run_backup(timestamp: str, log_file: Path | None) -> int:
     finally:
         watchdog.cancel()
         if finalization_needed:
-            _finalize_run(success, log_file)
+            success = _finalize_run(success, log_file)
 
         log.info("=" * 60)
         log.info(f"Backup script finished. Success: {success}")
