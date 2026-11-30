@@ -2211,7 +2211,6 @@ def _compose_start_waves(
         ready = sorted(file for file in remaining if not (dependencies[file] & remaining))
         if not ready:
             log.warning("Compose dependency cycle detected; using sorted startup order")
-            dependencies.clear()
             return [[file] for file in sorted(files)]
         waves.append(ready)
         remaining.difference_update(ready)
@@ -2274,15 +2273,19 @@ def manage_docker_services(compose_files: list[Path], action: str) -> bool:
         ]
     else:
         results: list[bool] = []
-        dependency_map = dependencies or {file: set() for file in existing}
-        waves = _compose_start_waves(existing, dependency_map)
+        if dependencies is None:
+            dependency_map: dict[Path, set[Path]] = {file: set() for file in existing}
+            waves = [[file] for file in sorted(existing)]
+        else:
+            dependency_map = dependencies
+            waves = _compose_start_waves(existing, dependency_map)
         depended_on = {dependency for deps in dependency_map.values() for dependency in deps}
         failed_files: set[Path] = set()
         for wave_index, wave in enumerate(waves):
             gated = wave_index < len(waves) - 1
 
             runnable = [
-                file for file in wave if not (dependency_map[file] & failed_files)
+                file for file in wave if not (dependency_map.get(file, set()) & failed_files)
             ]
             for file in wave:
                 if file not in runnable:
@@ -3065,7 +3068,8 @@ def _finalize_run(success: bool, log_file: Path | None) -> bool:
                         retry_names = get_running_container_names()
                         if retry_names is not None:
                             missing = backup_state.expected_container_names - set(retry_names)
-                            running = ["recovered"] if not missing else running
+                            if not missing:
+                                running = get_running_container_ids() or ["recovered"]
                         else:
                             backup_state.add_error("Could not verify running container names after retry")
                         if missing:
@@ -3124,7 +3128,7 @@ def _run_backup(timestamp: str, log_file: Path | None) -> int:
             if (running_names := get_running_container_names()) is not None:
                 backup_state.expected_container_names = set(running_names)
             else:
-                backup_state.add_error("Could not capture running containers before shutdown")
+                backup_state.add_warning("Could not capture running containers before shutdown")
 
         # Log rotation (backup rotation happens after verification)
         _ = rotate_items(config.log_root_dir, "*-backupScript.log", config.retention_logs)
@@ -3226,7 +3230,6 @@ def _run_backup(timestamp: str, log_file: Path | None) -> int:
                 send_discord_notification(
                     "Success", message, COLOR_GREEN, "Rclone Sync Status: Success"
                 )
-
             elif rclone_summary["status"] == "failed":
                 backup_state.add_error(
                     f"Rclone sync failed: {rclone_summary.get('last_error', 'Unknown error')}"
@@ -3240,6 +3243,8 @@ def _run_backup(timestamp: str, log_file: Path | None) -> int:
                 send_discord_notification(
                     "Failed", message, COLOR_RED, "Rclone Sync Status: Failed"
                 )
+        elif config.rclone_enabled and backup_state.backup_created:
+            log.warning("Skipping rclone upload because local backup verification failed")
 
         # Determine overall success
         success = backup_state.backup_created and not backup_state.has_critical_errors
