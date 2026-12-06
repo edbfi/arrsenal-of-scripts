@@ -1,0 +1,9 @@
+*
+!Dockerfile
+!pyproject.toml
+!uv.lock
+!src/
+src/*
+!src/app.py
+!src/profiles.py
+!src/scribe_provider.py
