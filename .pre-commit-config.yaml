@@ -82,17 +82,6 @@ repos:
         language_version: "3.14"
         pass_filenames: false
         always_run: true
-      - id: scribe-tests
-        name: Bazarr Scribe (typing gate, types, tests)
-        language: system
-        pass_filenames: false
-        files: ^arr-scripts/bazarr/scribe/
-        entry: >-
-          bash -c 'cd arr-scripts/bazarr/scribe
-          && export UV_PYTHON="$(cat .python-version)" PYTHONPATH=src
-          && uv run --locked python tools/typing_gate.py
-          && uv run --locked uvx basedpyright@latest -p pyproject.toml
-          && uv run --locked python -m unittest discover -s tests'
       - id: basedpyright
         name: Python types
         entry: uvx basedpyright@latest

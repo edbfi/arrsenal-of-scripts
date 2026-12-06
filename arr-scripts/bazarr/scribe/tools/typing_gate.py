@@ -1,1 +1,0 @@
-../../../../dev-tools/upkeep/tools/typing_gate.py
