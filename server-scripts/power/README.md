@@ -60,14 +60,18 @@ a preview. It queries Docker without sending notifications or stopping services.
   remaining container on the daemon**, including stopped containers outside
   the stacks directory, before reboot or shutdown. Container writable layers
   are lost. Volumes are retained. The scripts refuse to proceed if they find
-  backup directories, Compose backups or conflicting container ownership.
+  a discovered stack in a backup directory, a Compose backup alongside a
+  discovered file, or conflicting container ownership. Application data
+  directories below the discovery depth are ignored.
 - **`reboot-end`** waits 30 seconds for system services, starts stacks and
   prunes dangling images. Schedule this separately at boot.
 - **`ups`** requires root. It stops autoheal first, stops the other stacks in
   parallel, then tries to stop every remaining running container. It skips
-  updates and removal. By default it requests poweroff even when stops fail.
+  updates and removal. Once configuration passes validation, the default
+  mode requests poweroff even when Docker stops fail.
   **`ups --no-shutdown`** leaves poweroff to the caller. Configure and verify
-  `STACKS_DIR` in advance. Missing configuration prevents the UPS job running.
+  `STACKS_DIR` in advance. Missing or invalid stack configuration aborts
+  the job before it can stop containers or power off the host.
   Real UPS runs create `/run/server-power-ups`. Planned jobs check it before
   each change so they cannot resume startup or request reboot after a UPS stop.
   The marker clears on boot. If the host stays up after a cancelled poweroff,

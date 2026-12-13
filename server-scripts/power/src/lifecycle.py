@@ -57,23 +57,26 @@ def _query(*args: str) -> str:
     ).stdout
 
 
-def _check_backups(directory: Path) -> None:
-    if "backup" in directory.name.lower():
-        raise ValueError(f"Move backup directory outside the stacks tree: {directory}")
-    for path in directory.iterdir():
-        if path.is_symlink():
-            continue
-        if path.is_dir():
-            _check_backups(path)
-            continue
-        name = path.name.lower()
-        if "compose" in name and (
-            "backup" in name
-            or ".bak" in name
-            or ".old" in name
-            or name.endswith((".orig", "~"))
-        ):
-            raise ValueError(f"Move Compose backup outside the stacks tree: {path}")
+def _check_backups(files: list[Path]) -> None:
+    # Only inspect locations where discovery found a runnable Compose file.
+    for directory in {file.parent for file in files}:
+        if "backup" in directory.name.lower():
+            raise ValueError(
+                f"Move backup directory outside the stacks tree: {directory}"
+            )
+        for path in directory.iterdir():
+            name = path.name.lower()
+            if (
+                "compose" in name
+                and (
+                    "backup" in name
+                    or ".bak" in name
+                    or ".old" in name
+                    or name.endswith((".orig", "~"))
+                )
+                and path.is_file()
+            ):
+                raise ValueError(f"Move Compose backup outside the stacks tree: {path}")
 
 
 def _json_object(value: object) -> TypeIs[dict[str, object]]:
@@ -111,8 +114,8 @@ def _check_owners(file: Path, containers: set[str]) -> None:
 
 
 def _preflight(stacks: Path) -> list[Path]:
-    _check_backups(stacks)
     files = discover(stacks)
+    _check_backups(files)
     if not files:
         raise ValueError(f"No Compose files found in {stacks}")
     _ = _query("info")

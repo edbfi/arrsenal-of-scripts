@@ -155,11 +155,14 @@ class LifecycleTests(unittest.TestCase):
 
     def test_backups_are_never_removed(self) -> None:
         stacks = self.stacks("app")
-        backup = stacks / "app" / ".Backup-example"
+        backup = stacks / ".Backup-example"
         backup.mkdir()
+        (backup / "compose.yaml").touch()
         with self.assertRaisesRegex(ValueError, "backup"):
             lifecycle.run("reboot-start", stacks)
         self.assertTrue(backup.is_dir())
+        self.assertTrue((backup / "compose.yaml").is_file())
+        (backup / "compose.yaml").unlink()
         backup.rmdir()
         file = stacks / "app" / "Compose.yaml.BAK2"
         file.touch()
@@ -167,6 +170,14 @@ class LifecycleTests(unittest.TestCase):
             lifecycle.run("reboot-start", stacks)
         self.assertTrue(file.is_file())
         self.assertEqual(self.calls, [])
+
+    def test_nested_application_backups_are_not_stack_copies(self) -> None:
+        stacks = self.stacks("app")
+        data = stacks / "app" / "config" / "Backups"
+        data.mkdir(parents=True)
+        (data / "compose.yaml.bak").touch()
+        lifecycle.run("reboot-end", stacks)
+        self.assertIn("app up -d", self.calls)
 
     def test_empty_stacks(self) -> None:
         with self.assertRaisesRegex(ValueError, "No Compose"):
