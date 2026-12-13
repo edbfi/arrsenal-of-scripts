@@ -40,7 +40,7 @@ host path of the server's `Preferences.xml`. Set `PLEX_CONTAINER` if the
 container name differs from `plex`. The container needs curl and the server
 must allow playback termination. Keep the preferences file private.
 
-On the first planned teardown, immediately before stopping the
+After planned updates, immediately before stopping the
 `plex-media-server` stack, the script requests that Plex end active playback.
 On UPS shutdown it does so before parallel stops. The [Plex API](https://developer.plex.tv/pms/)
 can show the supplied reason on supported clients. Playback ends immediately.
@@ -55,10 +55,14 @@ Pass one action to `uv run --frozen src/power.py`. Only `ups --dry-run` is
 a preview. It queries Docker without sending notifications or stopping services.
 
 - **`reboot-start` and `shutdown-start`** require root on a Debian or Ubuntu
-  host. They run Compose down with orphan removal, pull images, run apt update,
-  upgrade and autoremove, then repeat teardown. They **stop and remove every
+  host. They pull images and run apt update, upgrade and autoremove before
+  taking stacks down. A failed pull logs a warning. A failed apt command
+  aborts before playback notices and Compose teardown. Package upgrades
+  can still restart services. After one Compose down pass with orphan
+  removal, the scripts **stop and remove every
   remaining container on the daemon**, including stopped containers outside
-  the stacks directory, before reboot or shutdown. Container writable layers
+  the stacks directory. They repeat this check after ten seconds and refuse
+  to reboot or shut down if containers remain. Container writable layers
   are lost. Volumes are retained. The scripts refuse to proceed if they find
   a discovered stack in a backup directory, a Compose backup alongside a
   discovered file, or conflicting container ownership. Application data
