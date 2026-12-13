@@ -6,6 +6,7 @@ from typing import override
 from unittest.mock import Mock, patch
 
 import lifecycle
+from common import discover
 
 
 class LifecycleTests(unittest.TestCase):
@@ -79,18 +80,15 @@ class LifecycleTests(unittest.TestCase):
     def test_poweroff_order_and_auto_removal(self) -> None:
         self.ids = ["auto\nkeep", "keep", "", "late", "", ""]
         self.fail_command = "011-ente pull"
-        with self.assertLogs(level="WARNING"):
-            lifecycle.run("shutdown-start", self.stacks("010-autoheal", "011-ente"))
-        down = [
-            "010-autoheal down --remove-orphans",
-            "sleep 2",
-            "011-ente down --remove-orphans",
-            "sleep 2",
-        ]
+        stacks = self.stacks("010-autoheal", "011-ente")
+        with (
+            patch("lifecycle._preflight", return_value=discover(stacks)),
+            self.assertLogs(level="WARNING"),
+        ):
+            lifecycle.run("shutdown-start", stacks)
         self.assertEqual(
-            self.calls[self.calls.index(down[0]) :],
+            self.calls,
             [
-                *down,
                 "011-ente pull",
                 "sleep 2",
                 "010-autoheal pull",
@@ -98,7 +96,10 @@ class LifecycleTests(unittest.TestCase):
                 "apt update",
                 "apt upgrade -y",
                 "apt autoremove -y",
-                *down,
+                "010-autoheal down --remove-orphans",
+                "sleep 2",
+                "011-ente down --remove-orphans",
+                "sleep 2",
                 "docker ps -aq",
                 "docker stop auto keep",
                 "docker ps -aq",
@@ -118,6 +119,10 @@ class LifecycleTests(unittest.TestCase):
         stacks = self.stacks("010-autoheal", "006-plex-media-server")
         lifecycle.run("reboot-start", stacks, lambda: self.calls.append("notify"))
         self.assertEqual(self.calls.count("notify"), 1)
+        self.assertLess(
+            self.calls.index("apt autoremove -y"),
+            self.calls.index("010-autoheal down --remove-orphans"),
+        )
         down = self.calls.index("006-plex-media-server down --remove-orphans")
         self.assertEqual(self.calls[down - 1], "notify")
         self.assertEqual(self.calls[-1], "/usr/sbin/reboot")
@@ -187,7 +192,6 @@ class LifecycleTests(unittest.TestCase):
     def test_command_failures_abort_poweroff(self) -> None:
         for failure in (
             "app down --remove-orphans",
-            "apt upgrade -y",
             "docker stop one",
         ):
             with self.subTest(failure=failure):
@@ -196,6 +200,18 @@ class LifecycleTests(unittest.TestCase):
                 with self.assertRaises(subprocess.CalledProcessError):
                     lifecycle.run("reboot-start", self.stacks("app"))
                 self.assertEqual(self.calls[-1], failure)
+
+    def test_failed_upgrade_leaves_stacks_and_viewers_alone(self) -> None:
+        self.fail_command = "apt upgrade -y"
+        with self.assertRaises(subprocess.CalledProcessError):
+            lifecycle.run(
+                "reboot-start",
+                self.stacks("006-plex-media-server"),
+                lambda: self.calls.append("notify"),
+            )
+        self.assertEqual(self.calls[-1], self.fail_command)
+        self.assertNotIn("notify", self.calls)
+        self.assertNotIn("006-plex-media-server down --remove-orphans", self.calls)
 
     def test_container_remaining_blocks_poweroff(self) -> None:
         self.ids = ["", "", "", "unexpected"]

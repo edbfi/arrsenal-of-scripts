@@ -198,7 +198,6 @@ def run(
     if action not in ("reboot-start", "shutdown-start"):
         raise ValueError(f"Unknown power action: {action}")
     files = _preflight(stacks)
-    _down(files, before_stop)
     for file in files:
         try:
             _command("docker", "compose", "-f", str(file), "pull")
@@ -209,7 +208,7 @@ def run(
     _command("apt", "update")
     _command("apt", "upgrade", "-y")
     _command("apt", "autoremove", "-y")
-    _down(files)  # Package upgrades may have restarted services.
+    _down(files, before_stop)
     _teardown()
     log.info("Waiting 10 seconds before the final container check")
     time.sleep(10)
