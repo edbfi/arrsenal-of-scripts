@@ -1,0 +1,10 @@
+[project]
+name = "server-power"
+version = "0.1.0"
+requires-python = "==3.15.*"
+dependencies = []
+
+[tool.basedpyright]
+pythonVersion = "3.15"
+typeCheckingMode = "recommended"
+include = ["src", "tests", "tools"]
