@@ -19,21 +19,22 @@ use a user-managed interpreter: `uv run --python 3.11 --no-project python update
 | Path | Purpose |
 | --- | --- |
 | `antigravity-acp` | Stable launcher. Point T3 Code's Antigravity *Binary path* here. |
-| `localharness_external` | Symlink to the active harness; T3 requires it beside the binary path. |
+| `localharness_external` | Symlink to the sibling harness for older ACP releases only. |
 | `antigravity-acp-current` | Symlink to the active `releases/<version>-<platform>` directory. |
 | `antigravity-acp-previous` | Symlink to the release that was active before; used by `--rollback`. |
-| `releases/<version>-<platform>/` | ACP, harness, release `launch` script, registry copy, `install-manifest.json`. |
+| `releases/<version>-<platform>/` | Antigravity CLI or older ACP and harness, release `launch` script, registry copy, `install-manifest.json`. |
 | `antigravity-acp-<version>/` | Old pre-manifest layout. Reported, never reused, never pruned. |
 
-The launcher resolves `antigravity-acp-current` at launch, then the release's
-`launch` script pins `ANTIGRAVITY_HARNESS_PATH` to its own sibling harness,
-adds registry arguments (Linux: `--uid=`) only when the caller did not pass them,
-and `exec`s ACP. Neither script writes to stdout, so ACP's JSON-RPC stream is
-untouched.
+The launcher resolves `antigravity-acp-current` at launch. Current macOS and
+Linux releases ship a single CLI in a gzip-compressed tar archive. The release
+launcher runs `antigravity acp --process-per-session` and drops the leading
+`--uid=` option older T3 versions pass on Linux. For older ZIP releases it
+pins `ANTIGRAVITY_HARNESS_PATH` to the release's own harness and supplies any
+missing registry arguments. Both launchers keep stdout clear for ACP JSON-RPC.
 
 A release is promoted only after the archive matches the SHA-256 the registry
-publishes for the platform, archive members are validated, both binaries are
-confirmed to be the right format and CPU architecture, and an ACP `initialize`
+publishes for the platform, archive members are validated, each binary matches
+the expected format and CPU architecture, and an ACP `initialize`
 request succeeds. Downloads are https only, redirects included. The manifest
 records registry source and SHA-256, archive URL and SHA-256, file hashes,
 formats and the smoke-test result. The file hashes are local provenance
@@ -51,7 +52,7 @@ To choose models and thinking levels in T3 instead of pinning one model, see the
 cd dev-tools/t3-antigravity-acp   # in your arrsenal-of-scripts checkout
 python3 update_antigravity_acp.py --check-only            # status only: no lock, no changes
 python3 update_antigravity_acp.py --list                  # releases and links
-python3 update_antigravity_acp.py --yes                   # install/update and activate (never deletes)
+python3 update_antigravity_acp.py --yes                   # install/update and activate (keeps old releases)
 python3 update_antigravity_acp.py --yes --no-activate     # install and verify only
 python3 update_antigravity_acp.py --registry ./agent.json --yes   # use a pinned registry snapshot
 python3 update_antigravity_acp.py --activate 1.4.1-linux-x86_64   # switch to a specific release
