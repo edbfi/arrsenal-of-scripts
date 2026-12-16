@@ -9,6 +9,7 @@ import json
 import os
 import struct
 import subprocess
+import tarfile
 import tempfile
 import unittest
 import zipfile
@@ -58,6 +59,7 @@ ARCHIVE_URLS = {
     "linux-aarch64": "https://example.invalid/arm64.zip",
     "darwin-aarch64": "https://example.invalid/darwin-arm64.zip",
 }
+CLI_URL = "https://example.invalid/cli_linux_x64.tar.gz"
 
 
 def native_header(platform_key: str) -> bytes:
@@ -130,6 +132,30 @@ class Sandbox:
         self.base: Path = base
         self.root: Path = base / "custom-tools"
         self.downloads: list[str] = []
+        self.cli_archive: bytes = b""
+
+    def cli_registry(self, *members: tuple[str, bytes]) -> Path:
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+            for name, kind in members or (("antigravity", tarfile.REGTYPE),):
+                member = tarfile.TarInfo(name)
+                member.type = kind
+                if member.issym() or member.islnk():
+                    member.linkname = "target"
+                data = elf("x86_64") if member.isfile() else b""
+                member.size = len(data)
+                archive.addfile(member, io.BytesIO(data))
+        self.cli_archive = buffer.getvalue()
+        entry = {
+            "archive": CLI_URL,
+            "sha256": hashlib.sha256(self.cli_archive).hexdigest(),
+            "cmd": "./antigravity",
+            "args": ["acp", "--process-per-session"],
+        }
+        registry = {"id": "antigravity-acp", "version": "1.5.29", "distribution": {"binary": {LINUX_X64.key: entry}}}
+        path = self.base / "cli.json"
+        _ = path.write_text(json.dumps(registry), encoding="utf-8")
+        return path
 
     def registry(
         self,
@@ -154,7 +180,10 @@ class Sandbox:
 
         def download(url: str, destination: Path) -> None:
             self.downloads.append(url)
-            archive(url, destination)
+            if url == CLI_URL:
+                _ = destination.write_bytes(self.cli_archive)
+            else:
+                archive(url, destination)
 
         replies = iter(answers or [])
 
@@ -231,16 +260,18 @@ class PlatformDetectionTests(unittest.TestCase):
 class LaunchScriptTests(unittest.TestCase):
     """Run the generated launchers against a stand-in ACP that reports its argv and env."""
 
-    def make_release(self, root: Path, args: tuple[str, ...]) -> Path:
-        release = root / RELEASES_DIR / "1.0.0-test"
-        release.mkdir(parents=True)
-        fake = release / "agy_acp_server.par"
+    def write_stand_in(self, fake: Path) -> None:
         _ = fake.write_text(
             '#!/bin/sh\nfor a in "$@"; do printf "arg:%s\\n" "$a"; done\n'
-            + 'printf "harness:%s\\n" "$ANTIGRAVITY_HARNESS_PATH"\n',
+            + 'printf "harness:%s\\n" "${ANTIGRAVITY_HARNESS_PATH-unset}"\n',
             encoding="utf-8",
         )
         fake.chmod(0o755)
+
+    def make_release(self, root: Path, args: tuple[str, ...]) -> Path:
+        release = root / RELEASES_DIR / "1.0.0-test"
+        release.mkdir(parents=True)
+        self.write_stand_in(release / "agy_acp_server.par")
         launch = release / "launch"
         _ = launch.write_text(render_release_launch("1.0.0", "linux-x86_64", "agy_acp_server.par", args))
         launch.chmod(0o755)
@@ -271,6 +302,16 @@ class LaunchScriptTests(unittest.TestCase):
             self.assertEqual(self.launch(root, "--uid=", "a b"), ["arg:--uid=", "arg:a b", harness])
             self.assertEqual(self.launch(root, "--uid=42"), ["arg:--uid=42", harness])
 
+    def test_cli_launcher_runs_acp_without_a_harness(self) -> None:
+        with sandbox() as sb:
+            _ = sb.run_updater("--registry", str(sb.cli_registry()), "--yes")
+            self.write_stand_in(sb.root / CURRENT_LINK / "antigravity")
+            env = {"ANTIGRAVITY_HARNESS_PATH": "/elsewhere"}
+            expected = ["arg:acp", "arg:--process-per-session", "arg:a b", "harness:unset"]
+            for prefix in ((), ("--uid=",), ("acp",), ("--uid=", "acp")):
+                with self.subTest(prefix=prefix):
+                    self.assertEqual(self.launch(sb.root, *prefix, "a b", env=env), expected)
+
     def test_no_registry_args_on_macos_and_harness_pinned(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
@@ -291,6 +332,23 @@ class LaunchScriptTests(unittest.TestCase):
 
 
 class InstallTests(unittest.TestCase):
+    def test_upgrade_to_cli_reuses_install_and_restores_harness_on_rollback(self) -> None:
+        with sandbox() as sb:
+            _ = sb.run_updater("--registry", str(sb.registry("1.4.1")), "--yes")
+            harness = sb.root / "localharness_external"
+            registry = str(sb.cli_registry())
+            _ = sb.run_updater("--registry", registry, "--yes")
+            self.assertEqual(sb.current(), "1.5.29-linux-x86_64")
+            self.assertFalse(os.path.lexists(harness))
+            manifest = load_json(sb.root / CURRENT_LINK / "install-manifest.json")
+            self.assertEqual(set(as_dict(manifest["files"])), {"antigravity", "launch"})
+            self.assertEqual(manifest["args"], ["acp", "--process-per-session"])
+            _ = sb.run_updater("--registry", registry, "--yes")
+            self.assertEqual(sb.downloads.count(CLI_URL), 1)
+            _ = sb.run_updater("--rollback")
+            self.assertEqual(sb.current(), "1.4.1-linux-x86_64")
+            self.assertTrue(harness.is_symlink() and harness.is_file())
+
     def test_install_activates_and_records_provenance(self) -> None:
         with sandbox() as sb:
             code, out = sb.run_updater("--registry", str(sb.registry("1.4.1")), "--yes")
@@ -458,6 +516,22 @@ class UnattendedAndPruneTests(unittest.TestCase):
 
 
 class ArchiveAndRegistryTests(unittest.TestCase):
+    def test_cli_tar_rejects_unexpected_or_duplicate_members(self) -> None:
+        binary = ("antigravity", tarfile.REGTYPE)
+        for members in (
+            (("../outside", tarfile.REGTYPE),),
+            (binary, ("extra", tarfile.REGTYPE)),
+            (binary, binary),
+            (("antigravity", tarfile.SYMTYPE),),
+            (("antigravity", tarfile.LNKTYPE),),
+        ):
+            with self.subTest(members=members), sandbox() as sb:
+                registry = sb.cli_registry(*members)
+                with self.assertRaises(UpdaterError):
+                    _ = sb.run_updater("--registry", str(registry), "--yes")
+                self.assertEqual(sb.release_names(), [])
+                self.assertIsNone(sb.current())
+
     def test_parse_registry_release(self) -> None:
         release = parse_registry_release(registry_json("1.4.1", "all"))
         self.assertEqual(release.version, "1.4.1")
