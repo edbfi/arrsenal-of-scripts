@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copy as .github/workflows/ci.yml; adapt commands, directories and runners to the repo.
-# Give each repo its own weekly minute. Every added PR job belongs in ci-ok. No paths: filter:
-# a skipped workflow leaves the required checks pending.
+# Keep PR checks in ci-ok or restore an aggregate gate before adding jobs.
+# A paths filter can leave the required check pending.
 name: CI
 on:
   pull_request:
@@ -57,5 +56,10 @@ jobs:
           version="$("$RUNNER_TEMP/age/age" --version)"
           test "$version" = v1.3.2
           echo "$RUNNER_TEMP/age" >> "$GITHUB_PATH"
+      - name: Check standalone scripts on the supported root Python too
+        run: |
+          version="$(cat .python-version)"
+          uv run --no-project --python "$version" python miscellaneous/claude/claude-diag.py --self-test
+          uv run --no-project --python "$version" python -m unittest discover -s server-scripts/backup/python -p 'test_*.py'
       - uses: j178/prek-action@ffc18817213fd6a7359ef0c4a8f3bcbc1590bee2 # v3.1.2
         with: { extra-args: "--all-files --hook-stage manual" }

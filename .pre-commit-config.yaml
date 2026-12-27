@@ -98,7 +98,8 @@ repos:
           bash -c 'export UV_MANAGED_PYTHON=true
           && cd dev-tools/upkeep
           && uv run --locked python tools/typing_gate.py
-          && uv run --locked --project ../../.github basedpyright -p pyproject.toml --pythonpath "$(uv python find)"
+          && python_path="$(uv python find)"
+          && uv run --locked --project ../../.github basedpyright -p pyproject.toml --pythonpath "$python_path"
           && uv run --locked ruff check .
           && uv run --locked ruff format --check .
           && uv run --locked pytest -q'
