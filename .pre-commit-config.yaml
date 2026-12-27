@@ -77,14 +77,13 @@ repos:
       # The age and GNU tar tests skip themselves when the tool is missing.
       - id: backup-tests
         name: Backup script tests
-        entry: python3 -m unittest discover -s server-scripts/backup/python -p test_*.py
-        language: python
-        language_version: "3.14"
+        entry: uv run --no-project --python 3.15 --managed-python python -m unittest discover -s server-scripts/backup/python -p test_*.py
+        language: system
         pass_filenames: false
         always_run: true
       - id: basedpyright
         name: Python types
-        entry: uvx basedpyright@latest
+        entry: uv run --locked --managed-python --project .github basedpyright
         language: system
         pass_filenames: false
         always_run: true
@@ -94,31 +93,35 @@ repos:
         name: upkeep (typing gate, types, lint, tests)
         language: system
         pass_filenames: false
-        files: ^dev-tools/upkeep/
+        files: '^(dev-tools/upkeep/|\.github/(pyproject\.toml|uv\.lock)$)'
         entry: >-
-          bash -c 'cd dev-tools/upkeep
-          && python3 tools/typing_gate.py
-          && uv run --frozen uvx basedpyright@latest -p pyproject.toml
-          && uv run --frozen ruff check .
-          && uv run --frozen ruff format --check .
-          && uv run --frozen pytest -q'
+          bash -c 'export UV_MANAGED_PYTHON=true
+          && cd dev-tools/upkeep
+          && uv run --locked python tools/typing_gate.py
+          && python_path="$(uv run --locked python -c "import sys; print(sys.executable)")"
+          && uv run --locked --project ../../.github basedpyright -p pyproject.toml --pythonpath "$python_path"
+          && uv run --locked ruff check .
+          && uv run --locked ruff format --check .
+          && uv run --locked pytest -q'
       - id: t3-antigravity-acp
         name: t3-antigravity-acp (typing gate, types, tests)
         language: system
         pass_filenames: false
-        files: ^dev-tools/t3-antigravity-acp/
+        files: '^(dev-tools/t3-antigravity-acp/|\.github/(pyproject\.toml|uv\.lock)$)'
         entry: >-
-          bash -c 'cd dev-tools/t3-antigravity-acp
-          && python3 tools/typing_gate.py
-          && uvx basedpyright@latest -p pyproject.toml
-          && python3 -m unittest discover -s tests -q'
+          bash -c 'export UV_MANAGED_PYTHON=true
+          && cd dev-tools/t3-antigravity-acp
+          && uv run --locked --python 3.15 python tools/typing_gate.py
+          && uv run --locked --project ../../.github basedpyright -p pyproject.toml
+          && uv run --locked --python 3.15 python -m unittest discover -s tests -q'
       - id: server-power
         name: Server power scripts (typing gate, types, tests)
         language: system
         pass_filenames: false
-        files: ^server-scripts/power/
+        files: '^(server-scripts/power/|\.github/(pyproject\.toml|uv\.lock)$)'
         entry: >-
-          bash -c 'cd server-scripts/power
-          && python3 ../../dev-tools/upkeep/tools/typing_gate.py
-          && uvx basedpyright@latest -p pyproject.toml
-          && PYTHONPATH=src uv run --python 3.15 --frozen python -m unittest discover -s tests -q'
+          bash -c 'export UV_MANAGED_PYTHON=true
+          && cd server-scripts/power
+          && uv run --locked python ../../dev-tools/upkeep/tools/typing_gate.py
+          && uv run --locked --project ../../.github basedpyright -p pyproject.toml
+          && PYTHONPATH=src uv run --locked python -m unittest discover -s tests -q'
