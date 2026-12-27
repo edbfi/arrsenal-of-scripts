@@ -93,12 +93,12 @@ repos:
         name: upkeep (typing gate, types, lint, tests)
         language: system
         pass_filenames: false
-        files: ^dev-tools/upkeep/
+        files: '^(dev-tools/upkeep/|\.github/(pyproject\.toml|uv\.lock)$)'
         entry: >-
           bash -c 'export UV_MANAGED_PYTHON=true
           && cd dev-tools/upkeep
           && uv run --locked python tools/typing_gate.py
-          && python_path="$(uv python find)"
+          && python_path="$(uv run --locked python -c "import sys; print(sys.executable)")"
           && uv run --locked --project ../../.github basedpyright -p pyproject.toml --pythonpath "$python_path"
           && uv run --locked ruff check .
           && uv run --locked ruff format --check .
@@ -107,7 +107,7 @@ repos:
         name: t3-antigravity-acp (typing gate, types, tests)
         language: system
         pass_filenames: false
-        files: ^dev-tools/t3-antigravity-acp/
+        files: '^(dev-tools/t3-antigravity-acp/|\.github/(pyproject\.toml|uv\.lock)$)'
         entry: >-
           bash -c 'export UV_MANAGED_PYTHON=true
           && cd dev-tools/t3-antigravity-acp
@@ -118,7 +118,7 @@ repos:
         name: Server power scripts (typing gate, types, tests)
         language: system
         pass_filenames: false
-        files: ^server-scripts/power/
+        files: '^(server-scripts/power/|\.github/(pyproject\.toml|uv\.lock)$)'
         entry: >-
           bash -c 'export UV_MANAGED_PYTHON=true
           && cd server-scripts/power

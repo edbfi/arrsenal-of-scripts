@@ -153,7 +153,8 @@ host, add a `[[custom]]` task to the config.
 cd dev-tools/upkeep
 uv run upkeep …                                   # run from the checkout
 uv run --locked python tools/typing_gate.py
-uv run --locked --project ../../.github basedpyright -p pyproject.toml --pythonpath "$(uv python find)"  # 0 errors, 0 warnings
+python_path="$(uv run --locked python -c 'import sys; print(sys.executable)')"
+uv run --locked --project ../../.github basedpyright -p pyproject.toml --pythonpath "$python_path"  # 0 errors, 0 warnings
 uv run --locked ruff check . && uv run --locked ruff format --check .
 uv run --locked pytest
 ```
