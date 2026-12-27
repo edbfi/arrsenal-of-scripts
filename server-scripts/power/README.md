@@ -106,9 +106,9 @@ before enabling this key. It can power off the host.
 ## Checks
 
 ```sh
-python3 ../../dev-tools/upkeep/tools/typing_gate.py --diff-ignores
-uvx basedpyright@latest -p pyproject.toml
-PYTHONPATH=src uv run --frozen python -m unittest discover -s tests
+uv run --locked python ../../dev-tools/upkeep/tools/typing_gate.py --diff-ignores
+uv run --locked --project ../../.github basedpyright -p pyproject.toml
+PYTHONPATH=src uv run --locked python -m unittest discover -s tests
 ```
 
 The tests use temporary directories and mock system commands.

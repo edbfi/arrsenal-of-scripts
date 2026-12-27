@@ -152,10 +152,10 @@ host, add a `[[custom]]` task to the config.
 ```sh
 cd dev-tools/upkeep
 uv run upkeep …                                   # run from the checkout
-python3 tools/typing_gate.py
-uv run uvx basedpyright@latest -p pyproject.toml  # 0 errors, 0 warnings
-uv run ruff check . && uv run ruff format --check .
-uv run pytest
+uv run --locked python tools/typing_gate.py
+uv run --locked --project ../../.github basedpyright -p pyproject.toml --pythonpath "$(uv python find)"  # 0 errors, 0 warnings
+uv run --locked ruff check . && uv run --locked ruff format --check .
+uv run --locked pytest
 ```
 
 `-p pyproject.toml` matters: pyright prefers the repository root's

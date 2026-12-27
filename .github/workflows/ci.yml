@@ -13,21 +13,31 @@ concurrency:
   group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}-{1}', github.event.pull_request.number, github.event.pull_request.head.sha) || format('ci-{0}', github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  checks:
+  ci-ok:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions: { contents: read }
+    env: { UV_MANAGED_PYTHON: "true" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - name: Read Python version
-        id: python
-        run: |
-          version="$(cat .python-version)"
-          test -n "$version"
-          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with: { python-version: "${{ steps.python.outputs.version }}" }
+        with: { version: latest-known, require-checksums: true }
+      - run: uv python install -- "$(cat .python-version)"
+      - run: uv python install 3.15
+      - name: Sync locked tools and projects
+        run: |
+          uv sync --locked --project .github
+          uv sync --locked --project dev-tools/t3-antigravity-acp --python 3.15
+          for project in dev-tools/upkeep server-scripts/power; do
+            (
+              cd "$project"
+              uv python install -- "$(cat .python-version)"
+              uv sync --locked
+            )
+          done
+      - name: Smoke test Claude diagnostics
+        run: uv run --no-project --python 3.15 python miscellaneous/claude/claude-diag.py --self-test
       # zsh for the zsh-syntax hook (shellcheck and GNU tar ship with the image).
       # The runner's unrelated Google Chrome apt source can fail checksum validation during apt update.
       - run: |
@@ -44,39 +54,8 @@ jobs:
           curl -fsSL "$AGE_URL" -o "$archive"
           echo "${AGE_SHA256}  ${archive}" | sha256sum -c -
           tar -xzf "$archive" -C "$RUNNER_TEMP"
-          "$RUNNER_TEMP/age/age" --version | grep -qx 'v1.3.2'
+          version="$("$RUNNER_TEMP/age/age" --version)"
+          test "$version" = v1.3.2
           echo "$RUNNER_TEMP/age" >> "$GITHUB_PATH"
       - uses: j178/prek-action@ffc18817213fd6a7359ef0c4a8f3bcbc1590bee2 # v3.1.2
         with: { extra-args: "--all-files --hook-stage manual" }
-  smoke:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions: { contents: read }
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
-      - name: Read Python version
-        id: python
-        run: |
-          version="$(cat .python-version)"
-          test -n "$version"
-          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with: { python-version: "${{ steps.python.outputs.version }}" }
-      - run: uv run --no-project python miscellaneous/claude/claude-diag.py --self-test
-  ci-ok:
-    if: always()
-    needs: [checks, smoke]
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions: {}
-    steps:
-      - env:
-          NEEDS: ${{ toJSON(needs) }}
-          ALLOWED_SKIPS: ""
-        run: |
-          jq -e --arg skips "$ALLOWED_SKIPS" '
-            ($skips | split(",") | map(select(. != ""))) as $allowed
-            | length > 0 and all(to_entries[]; .value.result == "success"
-                or (.value.result == "skipped" and (.key | IN($allowed[]))))
-          ' <<<"$NEEDS" >/dev/null || { echo "::error::ci-ok failed: $(jq -c 'map_values(.result)' <<<"$NEEDS")"; exit 1; }

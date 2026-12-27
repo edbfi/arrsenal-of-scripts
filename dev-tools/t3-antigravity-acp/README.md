@@ -133,7 +133,7 @@ virtualenv interpreter, whose removal would break the shebang.
 ## Development checks
 
 ```sh
-python3 tools/typing_gate.py
-uvx basedpyright@latest -p pyproject.toml   # 0 errors, 0 warnings; -p because the repo root has a pyrightconfig.json
-python3 -m unittest discover -s tests -v
+uv run --locked --python 3.15 python tools/typing_gate.py
+uv run --locked --project ../../.github basedpyright -p pyproject.toml   # 0 errors, 0 warnings; -p because the repo root has a pyrightconfig.json
+uv run --locked --python 3.15 python -m unittest discover -s tests -v
 ```
