@@ -46,7 +46,7 @@ repos:
       - id: zizmor
 
   - repo: https://github.com/edbfi/edbfi-ci
-    rev: d07ccc13141d4aee4fa28546f4328f4e48d5363b  # frozen: v0.1.0
+    rev: 92cafe1bbed1ae6dccb70188c33a0dfa5d776b1c  # frozen: v0.2.0
     hooks:
       - id: privileged-jobs
 
@@ -77,7 +77,7 @@ repos:
       # The age and GNU tar tests skip themselves when the tool is missing.
       - id: backup-tests
         name: Backup script tests
-        entry: uv run --no-project --python 3.15 --managed-python python -m unittest discover -s server-scripts/backup/python -p test_*.py
+        entry: uv run --isolated --managed-python --no-project --python 3.15 python -m unittest discover -s server-scripts/backup/python -p test_*.py
         language: system
         pass_filenames: false
         always_run: true
