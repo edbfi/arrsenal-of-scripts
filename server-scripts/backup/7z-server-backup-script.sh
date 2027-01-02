@@ -103,8 +103,9 @@ error_exit() {
     exit 1
 }
 
-# Stop while a path in use is still one of the /path/to/... examples.
-check_placeholders() {
+# Stop if a path can't be right, such as the /path/to/... examples.
+check_paths() {
+    [[ "$BACKUP_ROOT_DIR" == /* ]] || error_exit "BACKUP_ROOT_DIR must be an absolute path."
     local paths=("${BACKUP_DIRS[@]}") path
     [ "$DOCKER_ENABLE_STOP_BEFORE_BACKUP" = true ] && paths+=("${DOCKER_COMPOSE_FILES_STOP[@]}")
     [ "$DOCKER_ENABLE_START_AFTER_BACKUP" = true ] && paths+=("${DOCKER_COMPOSE_FILES_START[@]}")
@@ -287,7 +288,7 @@ while [[ $# -gt 0 ]]; do
     shift
 done
 
-check_placeholders
+check_paths
 check_root
 check_dependencies
 verify_user_group
@@ -314,6 +315,7 @@ mkdir -p "$BACKUP_ROOT_DIR" || error_exit "Failed to create $BACKUP_ROOT_DIR"
 FINAL_FILE="$BACKUP_ROOT_DIR/$(date '+%Y-%m-%d_%H-%M-%S')-backup.7z"
 # Renamed once verified, so an unfinished backup never counts as one to keep.
 BACKUP_FILE="$FINAL_FILE.partial"
+[ ! -e "$FINAL_FILE" ] || error_exit "$FINAL_FILE already exists."
 
 log "Stopping services (if enabled)..."
 if ! $DRY_RUN && [ "$DOCKER_ENABLE_STOP_BEFORE_BACKUP" = true ]; then
@@ -341,11 +343,17 @@ if ! $DRY_RUN; then
 
     log "Setting permissions..."
     set_permissions
-    mv -- "$BACKUP_FILE" "$FINAL_FILE" || error_exit "Failed to rename $BACKUP_FILE"
+    # Give it a name that rotate_backups never matches, as files may be missing or damaged.
+    [ "$BACKUP_HAD_WARNINGS" = true ] && FINAL_FILE="${FINAL_FILE%.7z}-warnings.7z"
+    if ! mv -- "$BACKUP_FILE" "$FINAL_FILE"; then
+        log "Failed to rename $BACKUP_FILE"
+        [ "$DOCKER_ENABLE_START_AFTER_BACKUP" = true ] && start_docker_services
+        exit 1
+    fi
 fi
 
 if [ "$BACKUP_HAD_WARNINGS" = true ]; then
-    log "Keeping all old backups: 7z gave warnings, so the new backup may be missing files."
+    log "Keeping all old backups: 7z gave warnings, so the new one may be missing files."
 else
     log "Cleaning old backups..."
     rotate_backups || log "Warning: cleaning old backups failed."

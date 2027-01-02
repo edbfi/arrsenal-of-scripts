@@ -76,9 +76,10 @@ The 7z and tar scripts keep the newest 5 backups, including the new one. Change 
 > [!IMPORTANT]
 > Earlier versions never deleted old backups, so the first successful run can delete many. Run the script with `--dry-run` first to list them.
 
-- Old backups are deleted only after the new one is made and verified. The 7z script also keeps them all if 7z gave warnings.
-- Only files directly in `BACKUP_ROOT_DIR` with the script's own names count: `2027-01-31_02-00-00-backup.7z` or `2027-01-31-02-00-00_backup.tar.gz.enc`. Versions of the Python script from before it used age gave their backups the same name as the tar script, so keep those in another folder.
-- A failed run leaves a `.partial` file, which is never counted or deleted.
+- Old backups are deleted only after the new one is made and verified without warnings. A missing source in 7z, or a file that changes while tar reads it, gives a warning.
+- Only files directly in `BACKUP_ROOT_DIR` with the script's own names count: `2027-01-31_02-00-00-backup.7z` or `2027-01-31-02-00-00_backup.tar.gz.enc`.
+- Give each server, and each copy of a script, its own folder, or they delete each other's backups. Move `.enc` backups made by old versions of the Python script too, as they have the same names as the tar script's.
+- A failed run leaves a `.partial` file, and one with warnings a backup with `warnings` in its name. These are never counted or deleted, so remove them yourself.
 
 ## Docker and games
 

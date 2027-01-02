@@ -37,15 +37,20 @@ check_danish_audio() {
         return 2
     fi
 
-    while IFS=, read -r index language _; do
+    while IFS=, read -r index language; do
         [[ -n "$index" ]] || continue
         tracks=$((tracks + 1))
         case "${language,,}" in
-            da|da-*|dan*)
+            da|da[-_]*|*dan*)  # one track can have several, such as "eng,dan"
                 log_debug "Danish audio track found."
                 return 0
                 ;;
-            ""|und|mul)  # no tag, undetermined, multiple languages
+            und|mul|mis|zxx|unk|q[a-t][a-z])  # codes for no specific language
+                unknown=$((unknown + 1))
+                ;;
+            [a-z][a-z]|[a-z][a-z][a-z]|[a-z][a-z][-_]*|[a-z][a-z][a-z][-_]*)
+                ;;  # another language
+            *)  # no tag, or not a language code
                 unknown=$((unknown + 1))
                 ;;
         esac

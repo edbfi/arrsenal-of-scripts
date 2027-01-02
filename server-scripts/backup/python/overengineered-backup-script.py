@@ -197,9 +197,7 @@ class Config:
             Path("/var/lib/docker/volumes"),
         ]
     )
-    backup_exclusions: list[Path] = field(
-        default_factory=lambda: [Path("/opt/docker-all/miscSoftware/immich")]
-    )
+    backup_exclusions: list[Path] = field(default_factory=list)
     backup_user: str = PLACEHOLDER
     backup_group: str = PLACEHOLDER
     compression_tool: str = "pigz"

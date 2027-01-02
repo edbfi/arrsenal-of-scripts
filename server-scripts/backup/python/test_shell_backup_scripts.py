@@ -90,6 +90,14 @@ class ShellBackupCases:
     def _names(self) -> set[str]:
         return {path.name for path in self.backups.iterdir()}
 
+    def _assert_kept_with_warnings(self, old: list[str]) -> None:
+        """All old backups remain, and the new name isn't counted by a later run."""
+        self.assertLessEqual(set(old), self._names())
+        (new,) = self._names() - set(old)
+        self.assertIn("warnings", new)
+        listed = re.findall(r"Would delete old backup: (.*)", self._run("--dry-run").stdout)
+        self.assertEqual(sorted(listed), old[:3])
+
     def test_keeps_the_newest_backups_and_other_files(self):
         old = self._old_backups(5)
         others = {
@@ -124,11 +132,6 @@ class ShellBackupCases:
         self.assertLessEqual(set(old), self._names())
         self.assertTrue(all(n.endswith(".partial") for n in self._names() - set(old)))
 
-    def test_missing_source_deletes_nothing(self):
-        old = self._old_backups(5)
-        _ = self._run(source=self.tmp / "absent")
-        self.assertLessEqual(set(old), self._names())
-
     def test_dry_run_lists_but_deletes_nothing(self):
         old = self._old_backups(5)
         logs = [self.logs / f"2020-01-0{day}_02-00-00-backupScript.log" for day in range(1, 6)]
@@ -156,6 +159,12 @@ class TestSevenZip(ShellBackupCases, unittest.TestCase):
     old_name = "2020-01-0{day}_02-00-00-backup.7z"
     failing_tool = "7z"
 
+    def test_warnings_never_replace_good_backups(self):
+        old = self._old_backups(5)
+        result = self._run(source=self.tmp / "absent")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self._assert_kept_with_warnings(old)
+
 
 @unittest.skipUnless(shutil.which("openssl") and _gnu_find(), "needs openssl and GNU find")
 class TestTar(ShellBackupCases, unittest.TestCase):
@@ -163,16 +172,19 @@ class TestTar(ShellBackupCases, unittest.TestCase):
     old_name = "2020-01-0{day}-02-00-00_backup.tar.gz.enc"
     failing_tool = "tar"
 
-    def test_failed_tar_is_a_failed_backup(self):
+    def test_missing_source_is_a_failed_backup(self):
+        old = self._old_backups(5)
         result = self._run(source=self.tmp / "absent")
         self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertLessEqual(set(old), self._names())
 
-    def test_changed_file_is_only_a_warning(self):
+    def test_warnings_never_replace_good_backups(self):
+        old = self._old_backups(5)
         tar = shutil.which("tar")
         self._fake("tar", f'{tar} "$@" || exit; case "$1" in -cf) exit 1 ;; esac')
         result = self._run()
         self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertIn("completed with warnings", result.stdout)
+        self._assert_kept_with_warnings(old)
 
 
 if __name__ == "__main__":
