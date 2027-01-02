@@ -158,7 +158,7 @@ already_running_check() {
 }
 
 rotate_logs() {
-    if ! [[ "$RETENTION_COUNT_LOGS" =~ ^(0|[1-9][0-9]{0,8})$ ]]; then
+    if ! [[ "$RETENTION_COUNT_LOGS" =~ ^[0-9]{1,9}$ ]]; then
         log "Warning: RETENTION_COUNT_LOGS must be a number of at most 9 digits; keeping all logs."
         return 0
     fi
@@ -166,7 +166,7 @@ rotate_logs() {
     # Paths end in a NUL character, so they can contain spaces and newlines
     find "$LOG_ROOT_DIR" -type f -name "*-backupScript.log" -printf '%T@ %p\0' \
         | sort -znr \
-        | tail -zn "+$((RETENTION_COUNT_LOGS + 1))" \
+        | tail -zn "+$((10#$RETENTION_COUNT_LOGS + 1))" \
         | cut -zd ' ' -f 2- \
         | if $DRY_RUN; then xargs -0r printf 'Would delete old log: %s\n'; else xargs -0r rm --; fi
 }
