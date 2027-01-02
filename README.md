@@ -17,7 +17,7 @@
   <a href="https://github.com/edbfi/arrsenal-of-scripts/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-blue?style=flat" alt="License: AGPL-3.0-or-later"></a>
 </p>
 
-Scripts I wrote for my own servers and computers. Each one works on its own, so take what you need and adapt it.
+Scripts I wrote for my own servers and computers. Most work on their own, so take what you need and adapt it.
 
 <p align="center">
   <img src="assets/readme/upkeep.gif" alt="Terminal running upkeep: it updates uv, ruff, bun, prek, codex and claude, several at a time, and shows each old and new version" width="720">
@@ -35,7 +35,7 @@ Pick a script below, read it, and replace the example paths, users and addresses
 > These scripts delete, overwrite, stop or upload things:
 >
 > - **Danish audio checks** delete the imported file if no audio track is tagged as Danish, and also if `ffprobe` is missing or can't read it.
-> - **power** removes every container on the host before a planned reboot or shutdown, including containers outside your stacks. Volumes are kept. In a power cut it stops them all and turns the host off.
+> - **power** removes every container on the host before a planned reboot or shutdown, including containers outside your stacks. Volumes are kept. It also removes unneeded system packages and untagged Docker images. In a power cut it stops them all and turns the host off.
 > - **All three backup scripts** by default stop every running container, and delete old logs. The tar version starts none of them again, the others only your Compose stacks. The Python version also deletes old backups, and everything at the remote destination that is not in the local backup folder.
 > - **rclone-sync-script** deletes files at the destination that are not in the source, and the oldest `.log` files in its log folder.
 > - **upkeep** deletes old tool versions and download caches.
