@@ -4,61 +4,80 @@
 
 <h1 align="center">arrsenal-of-scripts</h1>
 
-<p align="center"><strong>Scripts for server management, Servarr automation, and developer tools.</strong></p>
-
 <p align="center">
-  <a href="https://github.com/edbfi/arrsenal-of-scripts/blob/main/LICENSE">
-    <img src="https://img.shields.io/badge/License-AGPL--3.0--or--later-blue?style=flat" alt="License: AGPL-3.0-or-later">
-  </a>
-  <a href="https://github.com/python/cpython" title="CPython source repository">
-    <img src="https://img.shields.io/badge/Python-3776AB?style=flat&amp;logo=python&amp;logoColor=white" alt="Python">
-  </a>
-  <a href="https://git.savannah.gnu.org/cgit/bash.git/" title="GNU Bash source repository">
-    <img src="https://img.shields.io/badge/Bash-4EAA25?style=flat&amp;logo=gnubash&amp;logoColor=white" alt="Bash">
-  </a>
-  <a href="https://sourceforge.net/p/zsh/code/" title="Zsh source repository">
-    <img src="https://img.shields.io/badge/Zsh-F15A24?style=flat&amp;logo=zsh&amp;logoColor=white" alt="Zsh">
-  </a>
-  <a href="https://github.com/edbfi/arrsenal-of-scripts/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/edbfi/arrsenal-of-scripts/ci.yml?branch=main&amp;event=push&amp;label=CI&amp;style=flat" alt="CI"></a>
+  <strong>Scripts for home servers, Sonarr and Radarr, and developer tools</strong>
 </p>
 
-## 🚀 About the Repo
+<p align="center">
+  <a href="https://github.com/edbfi/arrsenal-of-scripts/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/edbfi/arrsenal-of-scripts/ci.yml?branch=main&amp;event=push&amp;label=CI&amp;style=flat" alt="CI on main"></a>
+  <a href="https://github.com/python/cpython" title="CPython source"><img src="https://img.shields.io/badge/Python-3776AB?style=flat&amp;logo=python&amp;logoColor=white" alt="Python"></a>
+  <a href="https://git.savannah.gnu.org/cgit/bash.git/" title="GNU Bash source"><img src="https://img.shields.io/badge/Bash-4EAA25?style=flat&amp;logo=gnubash&amp;logoColor=white" alt="Bash"></a>
+  <a href="https://sourceforge.net/p/zsh/code/" title="Zsh source"><img src="https://img.shields.io/badge/Zsh-F15A24?style=flat&amp;logo=zsh&amp;logoColor=white" alt="Zsh"></a>
+  <br>
+  <a href="https://github.com/edbfi/arrsenal-of-scripts/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-blue?style=flat" alt="License: AGPL-3.0-or-later"></a>
+</p>
 
-This is a collection of scripts I’ve thrown together for managing servers, automating tasks, and tinkering with apps like **Sonarr**, **Radarr**, **Prowlarr**, and more. It’s mostly for personal use, but feel free to adapt it to your needs.
+Scripts I wrote for my own servers and computers. Each one works on its own, so take what you need and adapt it.
 
-## 📂 What You'll Find
+<p align="center">
+  <img src="assets/readme/upkeep.gif" alt="Terminal running upkeep: it updates uv, ruff, bun, prek, codex and claude, several at a time, and shows each old and new version" width="720">
+</p>
 
-- **'Arr' App Scripts**: Odd scripts for the "Servarr" app suite.
-- **Server Management Tools**: Odd scripts for my personal server management, including [Docker reboot, shutdown and Unraid UPS hooks](server-scripts/power/README.md) and [temporary sudo access for AI coding agents](server-scripts/sudo/ai-agent-sudo.zsh).
-- **Dev Tools**: [upkeep](dev-tools/upkeep/README.md) keeps AI and developer CLIs (claude, codex, agy, uv, ruff, prek, bun, Homebrew, ACPs, …) installed and updated across hosts, and the [T3 Code Antigravity ACP updater](dev-tools/t3-antigravity-acp/README.md) it drives.
-- **Miscellaneous Scripts**: Random scripts I found useful or fun to create.
-- **Other Tools**: Whatever else made sense to throw in here.
+## Quick start
 
+```sh
+git clone https://github.com/edbfi/arrsenal-of-scripts.git
+```
 
-## 🔧 How to Use
+Pick a script below, read it, and replace the example paths, users and addresses with your own before you run it.
 
-1. Clone the repository:
-   ```bash
-   git clone https://github.com/edbfi/arrsenal-of-scripts.git
-   ```
-2. Explore the scripts in the folders and pick what you need.
-3. Review each script's configuration and adapt it to your setup before running it.
+> [!WARNING]
+> These scripts delete, overwrite, stop or upload things:
+>
+> - **Danish audio checks** delete the imported file if no audio track is tagged as Danish, and also if `ffprobe` is missing or can't read it.
+> - **power** removes every container on the host before a planned reboot or shutdown, including containers outside your stacks. Volumes are kept. In a power cut it stops them all and turns the host off.
+> - **All three backup scripts** by default stop every running container, and delete old logs. The tar version starts none of them again, the others only your Compose stacks. The Python version also deletes old backups, and everything at the remote destination that is not in the local backup folder.
+> - **rclone-sync-script** deletes files at the destination that are not in the source, and the oldest `.log` files in its log folder.
+> - **upkeep** deletes old tool versions and download caches.
+> - **hotio-migrate-script** and **modify-dashboard-icons-url** overwrite your Compose files, after making a backup and asking.
+> - **hotio-support-script** uploads a container's logs and Compose settings, including any passwords in them, to logs.notifiarr.com for a year. The Python backup script uploads its log to PrivateBin if the `privatebin` command is installed.
 
-Review changes manually. Hostnames, usernames, paths, and service defaults are preserved examples and may not match your system.
-The legacy Hotio migration helper retains its original `hotio/` and `engels74/`
-image matching; it is not an edbfi image-namespace migration tool.
+## Developer tools
 
-## ⚠️ Disclaimer
+| Script | What it does |
+| --- | --- |
+| [upkeep](dev-tools/upkeep/README.md) | Keeps AI and developer command-line tools up to date on macOS and Linux, without disturbing running sessions. |
+| [t3-antigravity-acp](dev-tools/t3-antigravity-acp/README.md) | Installs and updates the Antigravity agent for T3 Code, and can add a model picker for CLIProxyAPI. |
+| [ai-agent-sudo](server-scripts/sudo/ai-agent-sudo.zsh) | Gives your user account, and so any AI agent you run, passwordless sudo for a limited time, by default for every command. |
+| [claude-diag](miscellaneous/claude/claude-diag.py) | Writes a report on your Claude Code setup for troubleshooting, with known secret formats redacted. |
 
-These scripts were written for personal use and might not suit every setup. Use at your own risk and feel free to modify them as needed.
+## Sonarr and Radarr
 
-## ⚖️ License
+| Script | What it does |
+| --- | --- |
+| [Danish audio checks](arr-scripts/README.md) | Reject an import without Danish audio and mark the download as failed. |
+| Modified time for [Sonarr](arr-scripts/sonarr/sonarr_touch_file_mtime.sh) and [Radarr](arr-scripts/radarr/radarr_touch_file_mtime.sh) | Set an imported file's date to now, so Plex sorts it as new. |
 
-Unless otherwise noted, the original code in this repository is free software: you
-may redistribute it and/or modify it under the terms of the GNU Affero General
-Public License as published by the Free Software Foundation, either version 3 of
-the License, or (at your option) any later version (`AGPL-3.0-or-later`). See
-[LICENSE](LICENSE) for the full license text.
+## Servers
 
-Third-party and vendored material retains its existing licenses and notices; this
-grant does not replace those terms or revoke earlier grants.
+| Script | What it does |
+| --- | --- |
+| [power](server-scripts/power/README.md) | Shuts Docker stacks down for a reboot, shutdown or power cut, and starts them again after a reboot. Installs system updates first, except in a power cut. |
+| [7z-server-backup-script](server-scripts/backup/7z-server-backup-script.sh) | Backs up folders to an encrypted 7z archive. |
+| [tar-server-backup-script](server-scripts/backup/tar-server-backup-script.sh) | Does the same with tar, gzip and OpenSSL. |
+| [overengineered-backup-script](server-scripts/backup/python/overengineered-backup-script.py) | Makes backups encrypted with age, uploads them with rclone, and can restore them and report to Discord. |
+| [rclone-sync-script](server-scripts/rclone/rclone-sync-script.sh) | Mirrors a folder to cloud storage and can report to Discord. |
+| fail2ban-monitor for [Bash](server-scripts/fail2ban/fail2ban-monitor.sh) and [Zsh](server-scripts/fail2ban/fail2ban-monitor.zsh) | Shows banned IP addresses live in the terminal. The Zsh version covers only the `sshd` jail. |
+
+## Docker and games
+
+| Script | What it does |
+| --- | --- |
+| [hotio-support-script](miscellaneous/hotio/hotio-support-script.sh) | Prepares a support post for a container, with links to its logs and Compose settings. |
+| [hotio-migrate-script](miscellaneous/hotio/hotio-migrate-script.sh) | Updates the VPN and DNS settings of `hotio/` and `engels74/` images in your Compose files. |
+| [modify-dashboard-icons-url](miscellaneous/dashboard-icons-script/modify-dashboard-icons-url.sh) | Points old Dashboard Icons links in your Compose files to the project's new address and WebP format. |
+| [valheim-mod-update-checker](game-servers-script/valheim/valheim-mod-update-checker.sh) | Compares your Valheim mods with the latest versions on Thunderstore. |
+
+## License
+
+[AGPL-3.0-or-later](LICENSE), unless a file says otherwise. Third-party material keeps its own license and notices.
