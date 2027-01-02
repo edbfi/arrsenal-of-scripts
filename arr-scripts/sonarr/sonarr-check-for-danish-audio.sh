@@ -17,36 +17,56 @@ log_info() {
 }
 
 # Function to check if the file contains a Danish audio track
+# Returns 0 if a track is tagged as Danish, 1 if every track is tagged with
+# another language, and 2 if it can't tell. Only 1 may lead to deletion.
 check_danish_audio() {
     local file_path="$1"
-    local audio_info
+    local audio_info index language
+    local tracks=0 unknown=0
 
     log_debug "Checking for Danish audio track in file: $file_path"
 
     if [[ ! -x "$FFPROBE" ]]; then
         log_info "Error: ffprobe not found at $FFPROBE"
-        return 1
+        return 2
     fi
 
-    audio_info=$("$FFPROBE" -v error -show_entries stream=index,codec_name,codec_type,codec_tag_string,codec_tag,language:stream_tags=language -of default=noprint_wrappers=1 "$file_path")
-
-    if [[ -z "$audio_info" ]]; then
-        log_info "No audio streams found or unable to read file."
-        return 1
+    # Gives one "index,language" line per audio track. Some ffprobe versions list
+    # the tracks of a .ts file again under "programs", without a tag.
+    if ! audio_info=$("$FFPROBE" -v error -select_streams a -show_entries stream=index:stream_tags=language -of json "$file_path") ||
+        ! audio_info=$(jq -r '.streams[] | "\(.index),\(.tags.language // "")"' <<< "$audio_info"); then
+        log_info "Error: ffprobe or jq could not read the audio tracks."
+        return 2
     fi
 
-    local in_audio_stream=0
-
-    while IFS= read -r line; do
-        if [[ "$line" == "codec_type=audio" ]]; then
-            in_audio_stream=1
-        elif [[ "$line" == "codec_type="* ]]; then
-            in_audio_stream=0
-        elif [[ "$in_audio_stream" -eq 1 && "$line" == *"language=dan"* ]]; then
-            log_debug "Danish audio track found."
-            return 0
-        fi
+    while IFS=, read -r index language; do
+        [[ -n "$index" ]] || continue
+        tracks=$((tracks + 1))
+        case "${language,,}" in
+            da|da[-_]*|*[-_]da|*dan*)  # one track can have several, such as "eng,dan"
+                log_debug "Danish audio track found."
+                return 0
+                ;;
+            und*|mul*|mis*|zxx*|unk*|xx*|zz*|q[a-t][a-z]*|dk*|dnk*)  # no specific language, or Denmark's country code
+                unknown=$((unknown + 1))
+                ;;
+            [a-z][a-z]|[a-z][a-z][a-z]|[a-z][a-z][-_][a-z][a-z]|[a-z][a-z][a-z][-_][a-z][a-z])
+                ;;  # another language, with or without a country
+            *)  # no tag, or not a language code
+                unknown=$((unknown + 1))
+                ;;
+        esac
     done <<< "$audio_info"
+
+    if [[ $tracks -eq 0 ]]; then
+        log_info "No audio tracks found in the file."
+        return 2
+    fi
+
+    if [[ $unknown -gt 0 ]]; then
+        log_info "No track is tagged as Danish, but $unknown of $tracks audio tracks have no specific language tag."
+        return 2
+    fi
 
     log_info "No Danish audio track found."
     return 1
@@ -128,6 +148,15 @@ if [[ "$sonarr_eventtype" == "Download" ]]; then
 
     check_danish_audio "$sonarr_episodefile_path"
     result=$?
+
+    if [[ $result -eq 0 ]]; then
+        exit 0
+    fi
+
+    if [[ $result -ne 1 ]]; then
+        log_info "Could not check for Danish audio. Keeping the file."
+        exit 1
+    fi
 
     if [[ $result -eq 1 ]]; then
         log_info "No Danish audio track found. Removing the episode file and marking the download as failed."

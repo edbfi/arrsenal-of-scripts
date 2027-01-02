@@ -341,6 +341,24 @@ class TestPreFlightDryRun(ScriptTestCase):
         self.assertTrue(mod.backup_state.errors)
         self.assertIn("could not be read", mod.backup_state.errors[0])
 
+    def test_placeholders_are_reported_until_set(self):
+        mod.dry_run_mode = True
+        mod.pre_flight_checks()
+        self.assertIn("[backup] sources, [backup] owner_user", mod.backup_state.errors[0])
+        # Uptime Kuma is optional: without a password it is only turned off.
+        self.assertNotIn("[uptime_kuma] url", mod.backup_state.errors[0])
+
+        mod.config = mod.Config(
+            backup_sources=[self.tmp], backup_user="root", backup_group="root"
+        )
+        self.assertEqual(mod._unset_placeholders(), ["[rclone] remote_dest"])
+        mod.config.rclone_remote_dest = "made-up:backups"
+        self.assertEqual(mod._unset_placeholders(), [])
+        mod.config.uptime_kuma_password = "made-up"
+        self.assertEqual(
+            mod._unset_placeholders(), ["[uptime_kuma] url", "[uptime_kuma] username"]
+        )
+
     def test_dry_run_problems_are_recorded_as_errors(self):
         # On any non-root test machine at least the root check fails, so the
         # dry run must record an error (=> non-zero exit) instead of only

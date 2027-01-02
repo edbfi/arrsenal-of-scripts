@@ -1,12 +1,14 @@
 # arr-danish-audio-check
 
-This project contains scripts for Radarr and Sonarr to check if the imported file has a Danish audio track. If no Danish audio track is found, the file is marked as failed, and appropriate actions are taken.
+This project contains scripts for Radarr and Sonarr to check if the imported file has a Danish audio track. If every audio track is tagged with another language, the script deletes the imported file and marks the download as failed.
+
+The file is kept if the script can't tell: `ffprobe` is missing or can't read the file, there is no audio, or no track is tagged as Danish and at least one has no clear language code. `ffprobe` reports some tracks without a usable language as English, mainly in Matroska files, so those count as tagged. The reason is in the script's output, which Radarr and Sonarr write to their log at the Debug level.
 
 ## Scripts
 
 ### Radarr Script: `radarr-check-for-danish-audio.sh`
 
-This script checks for a Danish audio track in files managed by Radarr. If the file does not contain a Danish audio track, it marks the download as failed.
+This script checks for a Danish audio track in files managed by Radarr. If every audio track is tagged with another language, it deletes the movie file and marks the download as failed.
 
 #### Usage
 
@@ -35,7 +37,7 @@ This script checks for a Danish audio track in files managed by Radarr. If the f
 
 ### Sonarr Script: `sonarr-check-for-danish-audio.sh`
 
-This script checks for a Danish audio track in files managed by Sonarr. If the file does not contain a Danish audio track, it deletes the episode file and marks the download as failed.
+This script checks for a Danish audio track in files managed by Sonarr. If every audio track is tagged with another language, it deletes the episode file and marks the download as failed.
 
 #### Usage
 

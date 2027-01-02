@@ -18,11 +18,13 @@
 #
 # To unpack a backup:
 #   openssl enc -aes-256-cbc -pbkdf2 -md sha256 -d \
-#     -in backup_YYYY-MM-DD-HH-mm-ss.tar.gz.enc \
+#     -in YYYY-MM-DD-HH-mm-ss_backup.tar.gz.enc \
 #     -pass pass:"YOUR_BACKUP_PASSWORD" \
 #   | tar -xzv -C /path/to/extraction/directory
 #
 # -----------------------------------------------------------------------------
+
+set -o pipefail
 
 # -----------------------------------------------------------------------------
 # Configuration
@@ -61,35 +63,33 @@ LOG_FILENAME="backupScript"
 # --- Backup Sources & Docker Compose Files -----------------------------------
 BACKUP_DIRS=(
     "/etc/logrotate.d"
-    "/home/aplex/.config"
-    "/home/aplex/.ssh"
-    "/home/aplex/scripts"
-    "/home/aplex/stacks"
-    "/data/scripts"
-    "/opt/docker-all"
+    "/path/to/user/config"
+    "/path/to/ssh/config"
+    "/path/to/scripts"
+    "/path/to/docker/stacks"
+    "/path/to/data/scripts"
+    "/path/to/docker/appdata"
     "/etc/fail2ban"
     "/etc/ssh"
     "/var/lib/docker/volumes"
 )
 
 DOCKER_COMPOSE_FILES_STOP=(
-    "/home/aplex/stacks/000-caddy/compose.yaml"
-    "/home/aplex/stacks/001-download-tools/compose.yaml"
-    "/home/aplex/stacks/002-prowlarr/compose.yaml"
-    "/home/aplex/stacks/003-arr-software/compose.yaml"
-    "/home/aplex/stacks/004-misc-software/compose.yaml"
-    "/home/aplex/stacks/005-plex-media-server/compose.yaml"
-    "/home/aplex/stacks/006-hoarder-app/compose.yaml"
+    "/path/to/stacks/proxy/compose.yaml"
+    "/path/to/stacks/tools/compose.yaml"
+    "/path/to/stacks/indexer/compose.yaml"
+    "/path/to/stacks/media/compose.yaml"
+    "/path/to/stacks/utilities/compose.yaml"
+    "/path/to/stacks/mediaserver/compose.yaml"
 )
 
 DOCKER_COMPOSE_FILES_START=(
-    "/home/aplex/stacks/000-caddy/compose.yaml"
-    "/home/aplex/stacks/001-download-tools/compose.yaml"
-    "/home/aplex/stacks/002-prowlarr/compose.yaml"
-    "/home/aplex/stacks/003-arr-software/compose.yaml"
-    "/home/aplex/stacks/004-misc-software/compose.yaml"
-    "/home/aplex/stacks/005-plex-media-server/compose.yaml"
-    "/home/aplex/stacks/006-hoarder-app/compose.yaml"
+    "/path/to/stacks/proxy/compose.yaml"
+    "/path/to/stacks/tools/compose.yaml"
+    "/path/to/stacks/indexer/compose.yaml"
+    "/path/to/stacks/media/compose.yaml"
+    "/path/to/stacks/utilities/compose.yaml"
+    "/path/to/stacks/mediaserver/compose.yaml"
 )
 
 
@@ -117,6 +117,19 @@ error_exit() {
     exit 1
 }
 
+# Stop if a path can't be right, such as the /path/to/... examples.
+check_paths() {
+    [[ "$BACKUP_ROOT_DIR" == /* ]] || error_exit "BACKUP_ROOT_DIR must be an absolute path."
+    local paths=("${BACKUP_DIRS[@]}") path
+    [ "$DOCKER_ENABLE_STOP_BEFORE_BACKUP" = true ] && paths+=("${DOCKER_COMPOSE_FILES_STOP[@]}")
+    [ "$DOCKER_ENABLE_START_AFTER_BACKUP" = true ] && paths+=("${DOCKER_COMPOSE_FILES_START[@]}")
+    for path in "${paths[@]}"; do
+        case "$path" in
+            /path/to/*) error_exit "'$path' is an example. Edit the configuration at the top of $0 first." ;;
+        esac
+    done
+}
+
 verify_user_group() {
     id -u "$BACKUP_USER" >/dev/null 2>&1 || error_exit "User '$BACKUP_USER' not found"
     getent group "$BACKUP_GROUP" >/dev/null 2>&1 || error_exit "Group '$BACKUP_GROUP' not found"
@@ -124,7 +137,7 @@ verify_user_group() {
 
 check_dependencies() {
     # Updated dependencies to remove '7z' and add 'tar', 'openssl', 'gzip'
-    local deps=("tar" "gzip" "openssl" "sort" "awk" "xargs" "find" "mkdir" "tee" "rm" "date")
+    local deps=("tar" "gzip" "openssl" "sort" "awk" "xargs" "find" "mkdir" "tee" "rm" "date" "sed" "tail" "mv")
     for dep in "${deps[@]}"; do
         command -v "$dep" &>/dev/null || error_exit "Missing dependency: $dep"
     done
@@ -148,15 +161,31 @@ rotate_logs() {
     find "$LOG_ROOT_DIR" -type f -name "*-backupScript.log" -printf '%T@ %p\n' \
         | sort -nr \
         | awk "NR>$RETENTION_COUNT_LOGS {print \$2}" \
-        | xargs -r rm --
+        | if $DRY_RUN; then sed 's/^/Would delete old log: /'; else xargs -r rm --; fi
 }
 
+# Delete the oldest backups so that RETENTION_COUNT_BACKUPS remain, counting the
+# new one. Only matches the names this script gives its backups, which sort by date.
 rotate_backups() {
-    # Updated for '.tar.gz.enc' files
-    find "$BACKUP_ROOT_DIR" -type f -name "backup-*.tar.gz.enc" -printf '%T@ %p\n' \
-        | sort -nr \
-        | awk "NR>$RETENTION_COUNT_BACKUPS {print \$2}" \
-        | xargs -r rm --
+    if ! [[ "$RETENTION_COUNT_BACKUPS" =~ ^[1-9][0-9]*$ ]]; then
+        log "Warning: RETENTION_COUNT_BACKUPS must be 1 or more; keeping all backups."
+        return 0
+    fi
+
+    # The trailing slash makes find follow BACKUP_ROOT_DIR if it is a symlink.
+    find "$BACKUP_ROOT_DIR/" -maxdepth 1 -type f -regextype posix-extended \
+        -regex '.*/[0-9]{4}(-[0-9]{2}){5}_backup\.tar\.gz\.enc' \
+        ! -name "$(basename "$FINAL_FILE")" -printf '%f\n' \
+        | LC_ALL=C sort -r \
+        | tail -n "+$RETENTION_COUNT_BACKUPS" \
+        | while IFS= read -r name; do
+            if $DRY_RUN; then
+                log "Would delete old backup: $name"
+            else
+                log "Deleting old backup: $name"
+                rm -f -- "$BACKUP_ROOT_DIR/$name" || log "Warning: could not delete $name"
+            fi
+        done
 }
 
 stop_docker_services() {
@@ -212,24 +241,25 @@ create_backup() {
 
         # Create a tar archive, pipe through gzip, then encrypt with OpenSSL
         # The final output is a single encrypted file with ".tar.gz.enc"
-        if tar -cf - "${BACKUP_DIRS[@]}" \
+        tar -cf - "${BACKUP_DIRS[@]}" \
             | gzip -"$BACKUP_COMPRESSION_LEVEL" \
             | openssl enc -aes-256-cbc -md sha256 -pass pass:"$BACKUP_PASSWORD" -pbkdf2 \
                 -out "$BACKUP_FILE"
-        then
-            log "Backup completed successfully."
+        local codes=("${PIPESTATUS[@]}")
+
+        # tar returns 1 if a file changed while it was read, and 2 if it failed
+        if [ "${codes[0]}" -le 1 ] && [ "${codes[1]}" -eq 0 ] && [ "${codes[2]}" -eq 0 ]; then
+            if [ "${codes[0]}" -eq 0 ]; then
+                log "Backup completed successfully."
+            else
+                log "Backup completed with warnings: files changed while they were read."
+                BACKUP_HAD_WARNINGS=true
+            fi
             success=true
         else
-            local ret=$?
-            log "tar/gzip/openssl returned code: $ret"
-            if [ $ret -eq 0 ]; then
-                # Sometimes tar can exit 0 even if warnings occur
-                log "Backup completed with warnings."
-                success=true
-            else
-                retry_count=$((retry_count + 1))
-                [ $retry_count -lt $max_retries ] && log "Retrying in 30s..." && sleep 30
-            fi
+            log "tar/gzip/openssl returned codes: ${codes[*]}"
+            retry_count=$((retry_count + 1))
+            [ $retry_count -lt $max_retries ] && log "Retrying in 30s..." && sleep 30
         fi
     done
 
@@ -266,6 +296,7 @@ set_permissions() {
 
 DRY_RUN=false
 PROMPT_PASSWORD=false
+BACKUP_HAD_WARNINGS=false
 
 while [[ $# -gt 0 ]]; do
     case $1 in
@@ -287,6 +318,7 @@ while [[ $# -gt 0 ]]; do
     shift
 done
 
+check_paths
 check_root
 check_dependencies
 verify_user_group
@@ -312,12 +344,12 @@ log "Starting backup @ $(date '+%Y-%m-%d %H:%M:%S')"
 mkdir -p "$BACKUP_ROOT_DIR" || error_exit "Failed to create $BACKUP_ROOT_DIR"
 
 # Extension updated from .7z to .tar.gz.enc
-BACKUP_FILE="$BACKUP_ROOT_DIR/$(date '+%Y-%m-%d-%H-%M-%S')_backup.tar.gz.enc"
-
-if ! $DRY_RUN; then
-    log "Cleaning old backups..."
-    rotate_backups
-fi
+FINAL_FILE="$BACKUP_ROOT_DIR/$(date '+%Y-%m-%d-%H-%M-%S')_backup.tar.gz.enc"
+# Renamed once verified, so an unfinished backup never counts as one to keep.
+BACKUP_FILE="$FINAL_FILE.partial"
+for existing in "${FINAL_FILE%.tar.gz.enc}"*; do
+    [ ! -e "$existing" ] || error_exit "A backup with this date and time already exists: $existing"
+done
 
 log "Stopping services (if enabled)..."
 if ! $DRY_RUN && [ "$DOCKER_ENABLE_STOP_BEFORE_BACKUP" = true ]; then
@@ -345,6 +377,20 @@ if ! $DRY_RUN; then
 
     log "Setting permissions..."
     set_permissions
+    # Give it a name that rotate_backups never matches, as files may be missing or damaged.
+    [ "$BACKUP_HAD_WARNINGS" = true ] && FINAL_FILE="${FINAL_FILE%.tar.gz.enc}_warnings.tar.gz.enc"
+    if ! mv -- "$BACKUP_FILE" "$FINAL_FILE"; then
+        log "Failed to rename $BACKUP_FILE"
+        [ "$DOCKER_ENABLE_START_AFTER_BACKUP" = true ] && start_docker_services
+        exit 1
+    fi
+fi
+
+if [ "$BACKUP_HAD_WARNINGS" = true ]; then
+    log "Keeping all old backups: files changed during the backup, so the new one may have damaged copies of them."
+else
+    log "Cleaning old backups..."
+    rotate_backups || log "Warning: cleaning old backups failed."
 fi
 
 log "Starting services (if enabled)..."
@@ -353,5 +399,5 @@ if ! $DRY_RUN && [ "$DOCKER_ENABLE_START_AFTER_BACKUP" = true ]; then
 fi
 
 log "Backup completed @ $(date '+%Y-%m-%d %H:%M:%S')."
-log "Backup file: $BACKUP_FILE"
+if ! $DRY_RUN; then log "Backup file: $FINAL_FILE"; fi
 exit 0
