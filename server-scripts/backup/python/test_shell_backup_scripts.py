@@ -36,8 +36,9 @@ class ShellBackupCases:
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="shell-backup-test-"))
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
-        self.backups = self.tmp / "backups"
-        self.logs = self.tmp / "logs"
+        # Folder names with spaces, as unquoted paths once made the scripts delete other files.
+        self.backups = self.tmp / "my backups"
+        self.logs = self.tmp / "server logs"
         self.source = self.tmp / "source"
         self.bin = self.tmp / "bin"
         for directory in (self.backups, self.logs, self.source, self.bin):
@@ -133,6 +134,20 @@ class ShellBackupCases:
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertLessEqual(set(old), self._names())
         self.assertTrue(all(n.endswith(".partial") for n in self._names() - set(old)))
+
+    def test_log_cleanup_deletes_only_old_logs(self):
+        other = self.tmp / "server"
+        other.write_text("keep")
+        logs = [self.logs / f"{name}-backupScript.log" for name in ("1\none", "2 two", "3", "4")]
+        for day, log in enumerate(logs, start=1):
+            log.write_text("old")
+            os.utime(log, (day, day))
+        result = self._run()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertTrue(other.exists())
+        # The run's own log is the newest, but may not exist yet when old ones are deleted.
+        self.assertEqual([log.exists() for log in logs[:2]], [False, False])
+        self.assertTrue(logs[3].exists())
 
     def test_dry_run_lists_but_deletes_nothing(self):
         old = self._old_backups(5)

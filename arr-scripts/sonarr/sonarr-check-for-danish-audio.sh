@@ -174,6 +174,11 @@ if [[ "$sonarr_eventtype" == "Download" ]]; then
             log_info "Failed to remove episode file ID: $sonarr_episodefile_id"
         fi
 
+        if [[ -z "$sonarr_download_id" ]]; then
+            log_info "No download ID, so no download is marked as failed."
+            exit 1
+        fi
+
         history_id=$(find_history_record_id "$sonarr_download_id")
         if [[ $? -eq 0 ]]; then
             mark_download_failed "$history_id"
