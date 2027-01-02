@@ -71,7 +71,7 @@ Pick a script below, read it, and replace the example paths, users and addresses
 
 ### Old backups
 
-The 7z and tar scripts keep the newest 5 backups, including the new one. Change `RETENTION_COUNT_BACKUPS` to keep more.
+The 7z and tar scripts keep the newest 5 backups, including the new one. Change `RETENTION_COUNT_BACKUPS` to keep more. The Python script keeps 3 by default, set with `backups` under `[retention]`.
 
 > [!IMPORTANT]
 > Earlier versions never deleted old backups, so the first successful run can delete many. Run the script with `--dry-run` first to list them. They also gave incomplete backups the normal names, so check that the ones it keeps are good.

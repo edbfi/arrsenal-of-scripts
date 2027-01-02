@@ -137,7 +137,7 @@ verify_user_group() {
 
 check_dependencies() {
     # Updated dependencies to remove '7z' and add 'tar', 'openssl', 'gzip'
-    local deps=("tar" "gzip" "openssl" "sort" "awk" "xargs" "find" "mkdir" "tee" "rm" "date")
+    local deps=("tar" "gzip" "openssl" "sort" "awk" "xargs" "find" "mkdir" "tee" "rm" "date" "sed" "tail" "mv")
     for dep in "${deps[@]}"; do
         command -v "$dep" &>/dev/null || error_exit "Missing dependency: $dep"
     done

@@ -31,8 +31,10 @@ check_danish_audio() {
         return 2
     fi
 
-    # Prints one "index,language" line per audio track
-    if ! audio_info=$("$FFPROBE" -v error -select_streams a -show_entries stream=index:stream_tags=language -of csv=p=0 "$file_path"); then
+    # Gives one "index,language" line per audio track. Some ffprobe versions list
+    # the tracks of a .ts file again under "programs", without a tag.
+    if ! audio_info=$("$FFPROBE" -v error -select_streams a -show_entries stream=index:stream_tags=language -of json "$file_path") ||
+        ! audio_info=$(jq -r '.streams[] | "\(.index),\(.tags.language // "")"' <<< "$audio_info"); then
         log_info "Error: ffprobe could not read the file."
         return 2
     fi

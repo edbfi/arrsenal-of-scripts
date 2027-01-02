@@ -122,7 +122,7 @@ verify_user_group() {
 }
 
 check_dependencies() {
-    local deps=("7z" "sort" "awk" "xargs" "find" "mkdir" "tee" "rm" "date")
+    local deps=("7z" "sort" "awk" "xargs" "find" "mkdir" "tee" "rm" "date" "sed" "tail" "mv")
     for dep in "${deps[@]}"; do
         command -v "$dep" &>/dev/null || error_exit "Missing dependency: $dep"
     done
