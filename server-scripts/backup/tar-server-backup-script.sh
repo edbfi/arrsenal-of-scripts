@@ -137,7 +137,7 @@ verify_user_group() {
 
 check_dependencies() {
     # Updated dependencies to remove '7z' and add 'tar', 'openssl', 'gzip'
-    local deps=("tar" "gzip" "openssl" "sort" "awk" "xargs" "find" "mkdir" "tee" "rm" "date" "sed" "tail" "mv")
+    local deps=("tar" "gzip" "openssl" "sort" "cut" "xargs" "find" "mkdir" "tee" "rm" "date" "tail" "mv")
     for dep in "${deps[@]}"; do
         command -v "$dep" &>/dev/null || error_exit "Missing dependency: $dep"
     done
@@ -158,10 +158,17 @@ already_running_check() {
 }
 
 rotate_logs() {
-    find "$LOG_ROOT_DIR" -type f -name "*-backupScript.log" -printf '%T@ %p\n' \
-        | sort -nr \
-        | awk "NR>$RETENTION_COUNT_LOGS {print \$2}" \
-        | if $DRY_RUN; then sed 's/^/Would delete old log: /'; else xargs -r rm --; fi
+    if ! [[ "$RETENTION_COUNT_LOGS" =~ ^(0|[1-9][0-9]*)$ ]]; then
+        log "Warning: RETENTION_COUNT_LOGS must be a number; keeping all logs."
+        return 0
+    fi
+
+    # Paths end in a NUL character, so they can contain spaces and newlines
+    find "$LOG_ROOT_DIR" -type f -name "*-backupScript.log" -printf '%T@ %p\0' \
+        | sort -znr \
+        | tail -zn "+$((RETENTION_COUNT_LOGS + 1))" \
+        | cut -zd ' ' -f 2- \
+        | if $DRY_RUN; then xargs -0r printf 'Would delete old log: %s\n'; else xargs -0r rm --; fi
 }
 
 # Delete the oldest backups so that RETENTION_COUNT_BACKUPS remain, counting the

@@ -97,7 +97,7 @@ find_history_record_id() {
 
     history_records=$(curl -s -H "X-Api-Key: $RADARR_API_KEY" "$RADARR_API_URL/history?eventType=1&downloadId=$download_id")
 
-    history_id=$(echo "$history_records" | jq -r '.records[0].id')
+    history_id=$(echo "$history_records" | jq -r --arg download_id "$download_id" '.records[] | select(.downloadId == $download_id) | .id' | head -n 1)
 
     if [[ -z "$history_id" ]]; then
         log_info "Error: No history record found for download ID: $download_id"
@@ -133,6 +133,7 @@ log_debug "radarr_movie_id: ${radarr_movie_id:-not set}"
 log_debug "radarr_download_id: ${radarr_download_id:-not set}"
 log_debug "radarr_moviefile_scenename: ${radarr_moviefile_scenename:-not set}"
 log_debug "radarr_download_client: ${radarr_download_client:-not set}"
+log_debug "radarr_moviefile_id: ${radarr_moviefile_id:-not set}"
 
 if [[ "$radarr_eventtype" == "Download" ]]; then
     if [[ -z "$radarr_moviefile_path" ]]; then
@@ -160,33 +161,23 @@ if [[ "$radarr_eventtype" == "Download" ]]; then
     if [[ $result -eq 1 ]]; then
         log_info "No Danish audio track found. Removing the movie file and marking the download as failed."
 
-        movie_files=$(curl -s -H "X-Api-Key: $RADARR_API_KEY" "$RADARR_API_URL/moviefile?movieId=$radarr_movie_id")
-
-        if [[ $? -ne 0 ]]; then
-            log_info "Error: Failed to fetch movie files. Check API key and permissions."
+        if [[ -z "$radarr_moviefile_id" ]]; then
+            log_info "Error: Movie file ID not provided by Radarr. Deleting nothing."
             exit 1
         fi
 
-        for file in $(echo "$movie_files" | jq -r '.[] | @base64'); do
-            _jq() {
-                echo "${file}" | base64 --decode | jq -r "${1}"
-            }
+        delete_movie_file "$radarr_moviefile_id"
+        remove_result=$?
+        if [[ $remove_result -eq 0 ]]; then
+            log_debug "Successfully removed movie file ID: $radarr_moviefile_id"
+        else
+            log_info "Failed to remove movie file ID: $radarr_moviefile_id"
+        fi
 
-            movie_file_id=$(_jq '.id')
-            movie_file_path=$(_jq '.relativePath')
-
-            log_debug "Found movie file ID: $movie_file_id for path: $movie_file_path"
-            if [[ "$movie_file_path" == "$radarr_moviefile_path" ]]; then
-                delete_movie_file "$movie_file_id"
-                remove_result=$?
-                if [[ $remove_result -eq 0 ]]; then
-                    log_debug "Successfully removed movie file ID: $movie_file_id"
-                else
-                    log_info "Failed to remove movie file ID: $movie_file_id"
-                fi
-                break
-            fi
-        done
+        if [[ -z "$radarr_download_id" ]]; then
+            log_info "No download ID, so no download is marked as failed."
+            exit 1
+        fi
 
         history_id=$(find_history_record_id "$radarr_download_id")
         if [[ $? -eq 0 ]]; then
@@ -194,13 +185,6 @@ if [[ "$radarr_eventtype" == "Download" ]]; then
             mark_result=$?
             if [[ $mark_result -eq 0 ]]; then
                 log_debug "Successfully marked download as failed for history ID: $history_id"
-                delete_movie_file "$movie_file_id"
-                delete_result=$?
-                if [[ $delete_result -eq 0 ]]; then
-                    log_debug "Successfully deleted movie file ID: $movie_file_id"
-                else
-                    log_info "Failed to delete movie file ID: $movie_file_id"
-                fi
             else
                 log_info "Failed to mark download as failed for history ID: $history_id"
             fi
