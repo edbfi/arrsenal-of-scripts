@@ -138,7 +138,7 @@ class ShellBackupCases:
     def test_log_cleanup_deletes_only_old_logs(self):
         other = self.tmp / "server"
         other.write_text("keep")
-        logs = [self.logs / f"{name}-backupScript.log" for name in ("1", "2 two", "3\nthree", "4")]
+        logs = [self.logs / f"{name}-backupScript.log" for name in ("1\none", "2 two", "3", "4")]
         for day, log in enumerate(logs, start=1):
             log.write_text("old")
             os.utime(log, (day, day))

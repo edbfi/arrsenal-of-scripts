@@ -158,8 +158,8 @@ already_running_check() {
 }
 
 rotate_logs() {
-    if ! [[ "$RETENTION_COUNT_LOGS" =~ ^(0|[1-9][0-9]*)$ ]]; then
-        log "Warning: RETENTION_COUNT_LOGS must be a number; keeping all logs."
+    if ! [[ "$RETENTION_COUNT_LOGS" =~ ^(0|[1-9][0-9]{0,8})$ ]]; then
+        log "Warning: RETENTION_COUNT_LOGS must be a number of at most 9 digits; keeping all logs."
         return 0
     fi
 
