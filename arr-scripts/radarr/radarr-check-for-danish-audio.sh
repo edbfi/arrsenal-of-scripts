@@ -41,15 +41,15 @@ check_danish_audio() {
         [[ -n "$index" ]] || continue
         tracks=$((tracks + 1))
         case "${language,,}" in
-            da|da[-_]*|*dan*)  # one track can have several, such as "eng,dan"
+            da|da[-_]*|*[-_]da|*dan*)  # one track can have several, such as "eng,dan"
                 log_debug "Danish audio track found."
                 return 0
                 ;;
-            und|mul|mis|zxx|unk|q[a-t][a-z])  # codes for no specific language
+            und*|mul*|mis*|zxx*|unk*|xx*|q[a-t][a-z]*|dk*|dnk*)  # no specific language, or Denmark's country code
                 unknown=$((unknown + 1))
                 ;;
-            [a-z][a-z]|[a-z][a-z][a-z]|[a-z][a-z][-_]*|[a-z][a-z][a-z][-_]*)
-                ;;  # another language
+            [a-z][a-z]|[a-z][a-z][a-z]|[a-z][a-z][-_][a-z][a-z]|[a-z][a-z][a-z][-_][a-z][a-z])
+                ;;  # another language, with or without a country
             *)  # no tag, or not a language code
                 unknown=$((unknown + 1))
                 ;;

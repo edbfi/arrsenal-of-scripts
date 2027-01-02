@@ -95,6 +95,8 @@ class ShellBackupCases:
         self.assertLessEqual(set(old), self._names())
         (new,) = self._names() - set(old)
         self.assertIn("warnings", new)
+        # Date it between the old backups and the next run, which may start in the same second.
+        (self.backups / new).rename(self.backups / f"2021{new[4:]}")
         listed = re.findall(r"Would delete old backup: (.*)", self._run("--dry-run").stdout)
         self.assertEqual(sorted(listed), old[:3])
 

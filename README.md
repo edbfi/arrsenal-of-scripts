@@ -74,7 +74,7 @@ Pick a script below, read it, and replace the example paths, users and addresses
 The 7z and tar scripts keep the newest 5 backups, including the new one. Change `RETENTION_COUNT_BACKUPS` to keep more.
 
 > [!IMPORTANT]
-> Earlier versions never deleted old backups, so the first successful run can delete many. Run the script with `--dry-run` first to list them.
+> Earlier versions never deleted old backups, so the first successful run can delete many. Run the script with `--dry-run` first to list them. They also gave incomplete backups the normal names, so check that the ones it keeps are good.
 
 - Old backups are deleted only after the new one is made and verified without warnings. A missing source in 7z, or a file that changes while tar reads it, gives a warning.
 - Only files directly in `BACKUP_ROOT_DIR` with the script's own names count: `2027-01-31_02-00-00-backup.7z` or `2027-01-31-02-00-00_backup.tar.gz.enc`.

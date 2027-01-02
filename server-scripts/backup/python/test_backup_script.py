@@ -351,6 +351,8 @@ class TestPreFlightDryRun(ScriptTestCase):
         mod.config = mod.Config(
             backup_sources=[self.tmp], backup_user="root", backup_group="root"
         )
+        self.assertEqual(mod._unset_placeholders(), ["[rclone] remote_dest"])
+        mod.config.rclone_remote_dest = "made-up:backups"
         self.assertEqual(mod._unset_placeholders(), [])
         mod.config.uptime_kuma_password = "made-up"
         self.assertEqual(

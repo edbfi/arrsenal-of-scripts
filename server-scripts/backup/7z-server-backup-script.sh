@@ -315,7 +315,7 @@ mkdir -p "$BACKUP_ROOT_DIR" || error_exit "Failed to create $BACKUP_ROOT_DIR"
 FINAL_FILE="$BACKUP_ROOT_DIR/$(date '+%Y-%m-%d_%H-%M-%S')-backup.7z"
 # Renamed once verified, so an unfinished backup never counts as one to keep.
 BACKUP_FILE="$FINAL_FILE.partial"
-[ ! -e "$FINAL_FILE" ] || error_exit "$FINAL_FILE already exists."
+! compgen -G "${FINAL_FILE%.7z}*" >/dev/null || error_exit "A backup with this date and time already exists: $FINAL_FILE"
 
 log "Stopping services (if enabled)..."
 if ! $DRY_RUN && [ "$DOCKER_ENABLE_STOP_BEFORE_BACKUP" = true ]; then

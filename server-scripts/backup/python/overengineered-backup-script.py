@@ -223,7 +223,7 @@ class Config:
 
     # [rclone]
     rclone_enabled: bool = True
-    rclone_remote_dest: str = "pcrypt:backup"
+    rclone_remote_dest: str = PLACEHOLDER
     rclone_bandwidth_limit: str = "50M"
     rclone_filters: list[str] = field(default_factory=list)
     rclone_max_retries: int = 5
@@ -1795,6 +1795,8 @@ def _unset_placeholders() -> list[str]:
         "[backup] owner_user": config.backup_user,
         "[backup] owner_group": config.backup_group,
     }
+    if config.rclone_enabled:
+        settings["[rclone] remote_dest"] = config.rclone_remote_dest
     # Without a password, _validate_integrations() turns Uptime Kuma off instead.
     if config.uptime_kuma_enabled and config.uptime_kuma_password:
         settings["[uptime_kuma] url"] = config.uptime_kuma_url
