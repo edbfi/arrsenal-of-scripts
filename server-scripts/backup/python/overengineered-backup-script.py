@@ -155,6 +155,9 @@ DEFAULT_CONFIG_PATH = Path("/etc/backup-script.toml")
 ENV_UPTIME_KUMA_PASSWORD = "BACKUP_UPTIME_KUMA_PASSWORD"
 ENV_DISCORD_WEBHOOK_URL = "BACKUP_DISCORD_WEBHOOK_URL"
 
+# Marks defaults that have no sensible value; pre-flight stops while one is in use.
+PLACEHOLDER = "CHANGE_ME"
+
 # Fixed operation timeouts (seconds).
 BACKUP_CREATE_TIMEOUT = 7200
 BACKUP_VERIFY_TIMEOUT = 1800
@@ -183,10 +186,10 @@ class Config:
             Path("/etc/logrotate.d"),
             Path("/root/.config"),
             Path("/root/.ssh"),
-            Path("/home/aplex/.config"),
-            Path("/home/aplex/.ssh"),
-            Path("/home/aplex/scripts"),
-            Path("/home/aplex/stacks"),
+            Path(f"/home/{PLACEHOLDER}/.config"),
+            Path(f"/home/{PLACEHOLDER}/.ssh"),
+            Path(f"/home/{PLACEHOLDER}/scripts"),
+            Path(f"/home/{PLACEHOLDER}/stacks"),
             Path("/data/scripts"),
             Path("/opt/docker-all"),
             Path("/etc/fail2ban"),
@@ -197,8 +200,8 @@ class Config:
     backup_exclusions: list[Path] = field(
         default_factory=lambda: [Path("/opt/docker-all/miscSoftware/immich")]
     )
-    backup_user: str = "aplex"
-    backup_group: str = "aplex"
+    backup_user: str = PLACEHOLDER
+    backup_group: str = PLACEHOLDER
     compression_tool: str = "pigz"
     compression_level: int = 3
 
@@ -241,10 +244,10 @@ class Config:
 
     # [uptime_kuma]
     uptime_kuma_enabled: bool = True
-    uptime_kuma_url: str = "https://uptimekuma.cccp.ps"
-    uptime_kuma_username: str = "engels74"
+    uptime_kuma_url: str = f"https://{PLACEHOLDER}"
+    uptime_kuma_username: str = PLACEHOLDER
     uptime_kuma_password: str = ""
-    uptime_kuma_status_page_slug: str = "cccp-ps"
+    uptime_kuma_status_page_slug: str = PLACEHOLDER
 
     # [limits]
     min_free_space_gb: int = 50
@@ -1787,6 +1790,20 @@ def _validate_integrations() -> None:
         config.privatebin_enabled = False
 
 
+def _unset_placeholders() -> list[str]:
+    """Name the settings in use that still hold their placeholder default."""
+    settings = {
+        "[backup] sources": " ".join(str(src) for src in config.backup_sources),
+        "[backup] owner_user": config.backup_user,
+        "[backup] owner_group": config.backup_group,
+    }
+    # Without a password, _validate_integrations() turns Uptime Kuma off instead.
+    if config.uptime_kuma_enabled and config.uptime_kuma_password:
+        settings["[uptime_kuma] url"] = config.uptime_kuma_url
+        settings["[uptime_kuma] username"] = config.uptime_kuma_username
+    return [name for name, value in settings.items() if PLACEHOLDER in value]
+
+
 def _report_backup_sources() -> None:
     """Dry-run helper: report the state of every configured backup source."""
     log.info("Backup sources:")
@@ -1876,6 +1893,11 @@ def pre_flight_checks() -> None:
 
     if os.geteuid() != 0:
         problem("This script must be run as root.")
+
+    if unset := _unset_placeholders():
+        problem(
+            f"Still set to the placeholder {PLACEHOLDER}: {', '.join(unset)}. Set them in {DEFAULT_CONFIG_PATH} or the file given with --config."
+        )
 
     if config.compression_tool not in ("gzip", "pigz"):
         problem(

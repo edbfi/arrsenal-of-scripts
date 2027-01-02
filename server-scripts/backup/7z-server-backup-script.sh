@@ -103,6 +103,18 @@ error_exit() {
     exit 1
 }
 
+# Stop while a path in use is still one of the /path/to/... examples.
+check_placeholders() {
+    local paths=("${BACKUP_DIRS[@]}") path
+    [ "$DOCKER_ENABLE_STOP_BEFORE_BACKUP" = true ] && paths+=("${DOCKER_COMPOSE_FILES_STOP[@]}")
+    [ "$DOCKER_ENABLE_START_AFTER_BACKUP" = true ] && paths+=("${DOCKER_COMPOSE_FILES_START[@]}")
+    for path in "${paths[@]}"; do
+        case "$path" in
+            /path/to/*) error_exit "'$path' is an example. Edit the configuration at the top of $0 first." ;;
+        esac
+    done
+}
+
 verify_user_group() {
     id -u "$BACKUP_USER" >/dev/null 2>&1 || error_exit "User '$BACKUP_USER' not found"
     getent group "$BACKUP_GROUP" >/dev/null 2>&1 || error_exit "Group '$BACKUP_GROUP' not found"
@@ -133,14 +145,31 @@ rotate_logs() {
     find "$LOG_ROOT_DIR" -type f -name "*-backupScript.log" -printf '%T@ %p\n' \
         | sort -nr \
         | awk "NR>$RETENTION_COUNT_LOGS {print \$2}" \
-        | xargs -r rm --
+        | if $DRY_RUN; then sed 's/^/Would delete old log: /'; else xargs -r rm --; fi
 }
 
+# Delete the oldest backups so that RETENTION_COUNT_BACKUPS remain, counting the
+# new one. Only matches the names this script gives its backups, which sort by date.
 rotate_backups() {
-    find "$BACKUP_ROOT_DIR" -type f -name "backup-*.7z" -printf '%T@ %p\n' \
-        | sort -nr \
-        | awk "NR>$RETENTION_COUNT_BACKUPS {print \$2}" \
-        | xargs -r rm --
+    if ! [[ "$RETENTION_COUNT_BACKUPS" =~ ^[1-9][0-9]*$ ]]; then
+        log "Warning: RETENTION_COUNT_BACKUPS must be 1 or more; keeping all backups."
+        return 0
+    fi
+
+    # The trailing slash makes find follow BACKUP_ROOT_DIR if it is a symlink.
+    find "$BACKUP_ROOT_DIR/" -maxdepth 1 -type f -regextype posix-extended \
+        -regex '.*/[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}-backup\.7z' \
+        ! -name "$(basename "$FINAL_FILE")" -printf '%f\n' \
+        | LC_ALL=C sort -r \
+        | tail -n "+$RETENTION_COUNT_BACKUPS" \
+        | while IFS= read -r name; do
+            if $DRY_RUN; then
+                log "Would delete old backup: $name"
+            else
+                log "Deleting old backup: $name"
+                rm -f -- "$BACKUP_ROOT_DIR/$name" || log "Warning: could not delete $name"
+            fi
+        done
 }
 
 stop_docker_services() {
@@ -199,6 +228,7 @@ create_backup() {
             log "7z returned code: $ret"
             if [ $ret -eq 1 ]; then
                 log "Backup completed with warnings."
+                BACKUP_HAD_WARNINGS=true
                 success=true
             else
                 retry_count=$((retry_count + 1))
@@ -235,6 +265,7 @@ set_permissions() {
 
 DRY_RUN=false
 PROMPT_PASSWORD=false
+BACKUP_HAD_WARNINGS=false
 
 while [[ $# -gt 0 ]]; do
     case $1 in
@@ -256,6 +287,7 @@ while [[ $# -gt 0 ]]; do
     shift
 done
 
+check_placeholders
 check_root
 check_dependencies
 verify_user_group
@@ -279,12 +311,9 @@ rotate_logs
 
 log "Starting backup @ $(date '+%Y-%m-%d %H:%M:%S')"
 mkdir -p "$BACKUP_ROOT_DIR" || error_exit "Failed to create $BACKUP_ROOT_DIR"
-BACKUP_FILE="$BACKUP_ROOT_DIR/$(date '+%Y-%m-%d_%H-%M-%S')-backup.7z"
-
-if ! $DRY_RUN; then
-    log "Cleaning old backups..."
-    rotate_backups
-fi
+FINAL_FILE="$BACKUP_ROOT_DIR/$(date '+%Y-%m-%d_%H-%M-%S')-backup.7z"
+# Renamed once verified, so an unfinished backup never counts as one to keep.
+BACKUP_FILE="$FINAL_FILE.partial"
 
 log "Stopping services (if enabled)..."
 if ! $DRY_RUN && [ "$DOCKER_ENABLE_STOP_BEFORE_BACKUP" = true ]; then
@@ -312,6 +341,14 @@ if ! $DRY_RUN; then
 
     log "Setting permissions..."
     set_permissions
+    mv -- "$BACKUP_FILE" "$FINAL_FILE" || error_exit "Failed to rename $BACKUP_FILE"
+fi
+
+if [ "$BACKUP_HAD_WARNINGS" = true ]; then
+    log "Keeping all old backups: 7z gave warnings, so the new backup may be missing files."
+else
+    log "Cleaning old backups..."
+    rotate_backups || log "Warning: cleaning old backups failed."
 fi
 
 log "Starting services (if enabled)..."
@@ -320,5 +357,5 @@ if ! $DRY_RUN && [ "$DOCKER_ENABLE_START_AFTER_BACKUP" = true ]; then
 fi
 
 log "Backup completed @ $(date '+%Y-%m-%d %H:%M:%S')."
-log "Backup file: $BACKUP_FILE"
+if ! $DRY_RUN; then log "Backup file: $FINAL_FILE"; fi
 exit 0

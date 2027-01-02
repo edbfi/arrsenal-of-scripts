@@ -34,9 +34,9 @@ Pick a script below, read it, and replace the example paths, users and addresses
 > [!WARNING]
 > These scripts delete, overwrite, stop or upload things:
 >
-> - **Danish audio checks** delete the imported file if no audio track is tagged as Danish, and also if `ffprobe` is missing or can't read it.
+> - **Danish audio checks** delete the imported file if every audio track is tagged with a language other than Danish.
 > - **power** removes every container on the host before a planned reboot or shutdown, including containers outside your stacks. Volumes are kept. It also removes unneeded system packages and untagged Docker images. In a power cut it stops them all and turns the host off.
-> - **All three backup scripts** by default stop every running container, and delete old logs. The tar version starts none of them again, the others only your Compose stacks. The Python version also deletes old backups, and everything at the remote destination that is not in the local backup folder.
+> - **All three backup scripts** by default stop every running container, and delete old logs and [old backups](#old-backups). The tar version starts none of them again, the others only your Compose stacks. The Python version also deletes everything at the remote destination that is not in the local backup folder.
 > - **rclone-sync-script** deletes files at the destination that are not in the source, and the oldest `.log` files in its log folder.
 > - **upkeep** deletes old tool versions and download caches.
 > - **hotio-migrate-script** and **modify-dashboard-icons-url** overwrite your Compose files, after making a backup and asking.
@@ -68,6 +68,17 @@ Pick a script below, read it, and replace the example paths, users and addresses
 | [overengineered-backup-script](server-scripts/backup/python/overengineered-backup-script.py) | Makes backups encrypted with age, uploads them with rclone, and can restore them and report to Discord. |
 | [rclone-sync-script](server-scripts/rclone/rclone-sync-script.sh) | Mirrors a folder to cloud storage and can report to Discord. |
 | fail2ban-monitor for [Bash](server-scripts/fail2ban/fail2ban-monitor.sh) and [Zsh](server-scripts/fail2ban/fail2ban-monitor.zsh) | Shows banned IP addresses live in the terminal. The Zsh version covers only the `sshd` jail. |
+
+### Old backups
+
+The 7z and tar scripts keep the newest 5 backups, including the new one. Change `RETENTION_COUNT_BACKUPS` to keep more.
+
+> [!IMPORTANT]
+> Earlier versions never deleted old backups, so the first successful run can delete many. Run the script with `--dry-run` first to list them.
+
+- Old backups are deleted only after the new one is made and verified. The 7z script also keeps them all if 7z gave warnings.
+- Only files directly in `BACKUP_ROOT_DIR` with the script's own names count: `2027-01-31_02-00-00-backup.7z` or `2027-01-31-02-00-00_backup.tar.gz.enc`. Versions of the Python script from before it used age gave their backups the same name as the tar script, so keep those in another folder.
+- A failed run leaves a `.partial` file, which is never counted or deleted.
 
 ## Docker and games
 
