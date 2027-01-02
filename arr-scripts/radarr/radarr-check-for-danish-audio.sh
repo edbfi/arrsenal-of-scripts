@@ -35,7 +35,7 @@ check_danish_audio() {
     # the tracks of a .ts file again under "programs", without a tag.
     if ! audio_info=$("$FFPROBE" -v error -select_streams a -show_entries stream=index:stream_tags=language -of json "$file_path") ||
         ! audio_info=$(jq -r '.streams[] | "\(.index),\(.tags.language // "")"' <<< "$audio_info"); then
-        log_info "Error: ffprobe could not read the file."
+        log_info "Error: ffprobe or jq could not read the audio tracks."
         return 2
     fi
 
