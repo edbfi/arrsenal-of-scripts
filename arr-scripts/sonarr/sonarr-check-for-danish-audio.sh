@@ -45,7 +45,7 @@ check_danish_audio() {
                 log_debug "Danish audio track found."
                 return 0
                 ;;
-            und*|mul*|mis*|zxx*|unk*|xx*|q[a-t][a-z]*|dk*|dnk*)  # no specific language, or Denmark's country code
+            und*|mul*|mis*|zxx*|unk*|xx*|zz*|q[a-t][a-z]*|dk*|dnk*)  # no specific language, or Denmark's country code
                 unknown=$((unknown + 1))
                 ;;
             [a-z][a-z]|[a-z][a-z][a-z]|[a-z][a-z][-_][a-z][a-z]|[a-z][a-z][a-z][-_][a-z][a-z])
